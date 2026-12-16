@@ -1,0 +1,8 @@
+/*
+!/.gitignore
+!/README.md
+!/flutter_client/
+!/tools/
+/tools/*
+!/tools/mock-server.js
+/flutter_client/android/.kotlin/
