@@ -180,6 +180,17 @@ class Subsonic {
     return objects(result['playlists']?['playlist']);
   }
 
+  Future<List<Song>> playlistSongs(String id) =>
+      songs('getPlaylist', 'playlist', 'entry', {'id': id});
+
+  Future<void> createPlaylist(String name, {String? songId}) async {
+    await request('createPlaylist', {'name': name, 'songId': ?songId});
+  }
+
+  Future<void> addToPlaylist(String id, String songId) async {
+    await request('updatePlaylist', {'playlistId': id, 'songIdToAdd': songId});
+  }
+
   Future<List<Song>> songs(
     String method,
     String container,
@@ -219,8 +230,7 @@ class Subsonic {
             .toList();
         final offset = int.tryParse(text(group, 'offset')) ?? 0;
         final lyrics =
-            group['synced'] == true &&
-                lines.every((line) => line.timeMs != null)
+            group['synced'] == true && lines.any((line) => line.timeMs != null)
             ? Lyrics.timed(lines, offset: offset)
             : Lyrics.fromText(lines.map((line) => line.text).join('\n'));
         if (lyrics.synced) return lyrics;
@@ -251,11 +261,16 @@ class Subsonic {
 
   static bool _lyricsUnavailable(ServerError error) =>
       error.code == 0 ||
+      error.code == 20 ||
       error.code == 70 ||
       error.httpStatus == HttpStatus.notFound ||
       error.httpStatus == HttpStatus.notImplemented;
 
-  Uri stream(Song song) => endpoint('stream', {'id': song.id});
+  Uri stream(Song song, {bool saveData = false}) => endpoint('stream', {
+    'id': song.id,
+    'format': saveData ? 'mp3' : 'raw',
+    if (saveData) 'maxBitRate': '96',
+  });
   Uri cover(String id, int size) =>
       endpoint('getCoverArt', {'id': id, 'size': '$size'});
   void close() => _http.close(force: true);

@@ -8,7 +8,7 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   Future<void> waitFor(WidgetTester tester, Finder target) async {
-    for (var attempt = 0; attempt < 90; attempt++) {
+    for (var attempt = 0; attempt < 145; attempt++) {
       await tester.pump(const Duration(milliseconds: 200));
       if (target.evaluate().isNotEmpty) return;
       await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -71,8 +71,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(signIn);
     await waitFor(tester, find.text('潮汐来信'));
+    await tester.tap(find.byTooltip('播放音质'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('MP3 96 kbps'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('搜索'));
     await tester.pump();
+    await tester.enterText(find.byType(TextField), '北岸电台');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await waitFor(tester, find.widgetWithText(ChoiceChip, '歌手'));
+    await tester.tap(find.widgetWithText(ChoiceChip, '歌手'));
+    await waitFor(tester, find.widgetWithText(ListTile, '北岸电台'));
+    await tester.tap(find.widgetWithText(ChoiceChip, '全部'));
     await tester.enterText(find.byType(TextField), '海风经过站台');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     final track = find.ancestor(
@@ -122,6 +132,26 @@ void main() {
     );
     await waitFor(tester, activeLyricsLine);
     expect(transport.position.inMilliseconds, closeTo(5000, 250));
+    await tester.tap(find.byTooltip('添加到歌单'));
+    await waitFor(tester, find.text('新建歌单并添加').hitTestable());
+    await tester.tap(find.text('新建歌单并添加'));
+    await waitFor(tester, find.byType(TextFormField).hitTestable());
+    final playlistName = '联调歌单 ${DateTime.now().millisecondsSinceEpoch}';
+    await tester.enterText(
+      find.byType(TextFormField).hitTestable(),
+      playlistName,
+    );
+    await tester.tap(find.widgetWithText(FilledButton, '新建'));
+    await waitFor(tester, find.text('已添加到歌单'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(NavigationDestination, '曲库'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('歌单'));
+    final playlist = find.widgetWithText(ListTile, playlistName);
+    await waitFor(tester, playlist);
+    await tester.tap(playlist);
+    await waitFor(tester, track);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('退出服务器'));

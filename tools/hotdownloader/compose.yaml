@@ -1,0 +1,16 @@
+services:
+  hotdownloader:
+    image: ghcr.io/lerdb/hotdownloader:latest
+    container_name: hotdownloader
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      HOTDOWNLOADER_TOKEN: ${HOTDOWNLOADER_TOKEN:?Set HOTDOWNLOADER_TOKEN in the env file}
+      HOTDOWNLOADER_DOWNLOAD_DIR: /downloads
+      HOTDOWNLOADER_DOWNLOAD_MOUNT_MARKER: .hotdownloader-mounted
+      HOTDOWNLOADER_SCAN_DIRS: '[{"path":"/library/音乐"},{"path":"/library/Online"}]'
+    volumes:
+      - "${HOTDOWNLOADER_DATA_MOUNT:?Set HOTDOWNLOADER_DATA_MOUNT in the env file}:/data"
+      - "${HOTDOWNLOADER_DOWNLOAD_MOUNT:?Set HOTDOWNLOADER_DOWNLOAD_MOUNT in the env file}:/downloads"
+      - "${HOTDOWNLOADER_LIBRARY_MOUNT:?Set HOTDOWNLOADER_LIBRARY_MOUNT in the env file}:/library:ro"

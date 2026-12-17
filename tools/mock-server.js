@@ -9,6 +9,8 @@ const USER = 'demo';
 const PASSWORD = 'yinliu123';
 const API_VERSION = '1.16.1';
 const startedAt = Date.now();
+const streamStallMs = Number(process.env.YINLIU_MOCK_STREAM_STALL_MS || 0);
+let streamReadyAt;
 
 function md5(value) {
   return crypto.createHash('md5').update(value, 'utf8').digest('hex');
@@ -391,6 +393,16 @@ function dispatch(method, params, req, res) {
     case 'download': {
       const song = songById.get(params.id);
       if (!song) return errorResponse(70, 'Song not found');
+      if (method === 'stream' && song.id === 'tr-1' && streamStallMs > 0) {
+        streamReadyAt ??= Date.now() + streamStallMs;
+        const remaining = streamReadyAt - Date.now();
+        if (remaining > 0) {
+          const timer = setTimeout(() => dispatch(method, params, req, res), remaining);
+          res.once('close', () => clearTimeout(timer));
+          return null;
+        }
+        console.log(`Test stream ready: ${params.format}/${params.maxBitRate}`);
+      }
       const data = wavCache.get(song.id);
       const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
       const headers = { 'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };

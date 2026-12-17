@@ -10,12 +10,18 @@ import 'subsonic.dart';
 
 class Playback extends ChangeNotifier {
   Playback(this.server, this.preferences) {
-    _indexSubscription = player.currentIndexStream.listen(
-      (_) => notifyListeners(),
-    );
-    _errorSubscription = player.errorStream.listen((_) {
-      error = '音频播放失败，请检查服务器和音频格式';
+    _indexSubscription = player.currentIndexStream.listen((next) {
+      if (_loaded && !loading && next != null && next != _attemptIndex) {
+        _attemptIndex = next;
+        _reconnected = false;
+        _cancelBufferTimer();
+        _watchBuffering(player.playerState);
+      }
       notifyListeners();
+    });
+    _stateSubscription = player.playerStateStream.listen(_watchBuffering);
+    _errorSubscription = player.errorStream.listen((_) {
+      unawaited(_interrupted());
     });
     _timer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (player.playing) unawaited(save());
@@ -25,9 +31,14 @@ class Playback extends ChangeNotifier {
   final Subsonic server;
   final SharedPreferencesAsync preferences;
   final player = AudioPlayer();
+  static const _streamTimeout = Duration(seconds: 15);
   late final StreamSubscription<int?> _indexSubscription;
+  late final StreamSubscription<PlayerState> _stateSubscription;
   late final StreamSubscription<PlayerException> _errorSubscription;
   late final Timer _timer;
+  Timer? _bufferTimer;
+  int? _attemptIndex;
+  bool _reconnected = false;
   List<Song> queue = [];
   int _resumeIndex = 0;
   Duration _resumePosition = Duration.zero;
@@ -37,9 +48,36 @@ class Playback extends ChangeNotifier {
   String? error;
 
   String get _key => 'playback.${server.login.base}.${server.login.username}';
+  String get _saveDataKey => '$_key.saveData';
   int get index => _loaded ? player.currentIndex ?? _resumeIndex : _resumeIndex;
   Song? get current => index < queue.length ? queue[index] : null;
   Duration get position => _loaded ? player.position : _resumePosition;
+
+  Future<bool> get saveData async =>
+      await preferences.getBool(_saveDataKey) ?? false;
+
+  Future<void> setSaveData(bool value) =>
+      preferences.setBool(_saveDataKey, value);
+
+  void _cancelBufferTimer() {
+    _bufferTimer?.cancel();
+    _bufferTimer = null;
+  }
+
+  void _watchBuffering(PlayerState state) {
+    if (_closing ||
+        loading ||
+        !_loaded ||
+        !state.playing ||
+        state.processingState != ProcessingState.buffering) {
+      _cancelBufferTimer();
+      return;
+    }
+    _bufferTimer ??= Timer(_streamTimeout, () {
+      _bufferTimer = null;
+      unawaited(_interrupted());
+    });
+  }
 
   Future<void> restore() async {
     try {
@@ -85,53 +123,107 @@ class Playback extends ChangeNotifier {
     int start, {
     Duration at = Duration.zero,
   }) async {
-    if (songs.isEmpty || loading || _closing) return;
+    if (start < 0 || start >= songs.length || loading || _closing) return;
+    _reconnected = false;
+    await _open(start, at, songs: songs);
+  }
+
+  Future<void> _open(int start, Duration at, {List<Song>? songs}) async {
     loading = true;
+    _cancelBufferTimer();
     error = null;
     try {
       await save();
+      if (_closing) return;
       _loaded = false;
-      queue = List.of(songs);
+      if (songs != null) queue = List.of(songs);
       _resumeIndex = start;
       _resumePosition = at;
-      if (!_closing) notifyListeners();
-      await player.setAudioSources(
-        [
-          for (final song in songs)
-            AudioSource.uri(
-              server.stream(song),
-              tag: MediaItem(
-                id: song.id,
-                title: song.title,
-                artist: song.artist,
-                album: song.album,
-                duration: song.seconds > 0
-                    ? Duration(seconds: song.seconds)
-                    : null,
+      _attemptIndex = start;
+      notifyListeners();
+      await player.stop();
+      if (_closing) return;
+      if (songs != null) {
+        final lowBitrate = await saveData;
+        if (_closing) return;
+        await player.setAudioSources(
+          [
+            for (final song in queue)
+              AudioSource.uri(
+                server.stream(song, saveData: lowBitrate),
+                tag: MediaItem(
+                  id: song.id,
+                  title: song.title,
+                  artist: song.artist,
+                  album: song.album,
+                  duration: song.seconds > 0
+                      ? Duration(seconds: song.seconds)
+                      : null,
+                ),
               ),
-            ),
-        ],
-        initialIndex: start,
-        initialPosition: at,
-      );
+          ],
+          preload: false,
+          initialIndex: start,
+          initialPosition: at,
+        );
+      } else {
+        await player.seek(at, index: start);
+      }
+      if (_closing) return;
+      try {
+        await player.load().timeout(_streamTimeout);
+      } on TimeoutException {
+        if (_reconnected || _closing) rethrow;
+        _reconnected = true;
+        await player.stop();
+        if (_closing) return;
+        await player.seek(at, index: start);
+        await player.load().timeout(_streamTimeout);
+      }
+      if (_closing) return;
       _loaded = true;
       unawaited(save());
-      if (!_closing) _start();
+    } on TimeoutException {
+      if (!_closing) await _stopWithError('连接音频超时，请检查网络后重试');
     } on Exception {
-      if (!_closing) error = '无法打开音频流，请检查服务器和音频格式';
+      if (!_closing) await _stopWithError('无法打开音频流，请检查网络或音频格式');
+    } finally {
+      loading = false;
+      if (!_closing) {
+        if (_loaded) _start();
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _stopWithError(String message) async {
+    _cancelBufferTimer();
+    _loaded = false;
+    await player.stop();
+    if (!_closing) error = message;
+  }
+
+  Future<void> _interrupted() async {
+    if (_closing || loading || !_loaded) return;
+    if (!_reconnected && player.playing) {
+      _reconnected = true;
+      await _open(index, position);
+      return;
+    }
+    loading = true;
+    _resumeIndex = index;
+    _resumePosition = position;
+    try {
+      await save();
+      if (!_closing) await _stopWithError('播放中断，请检查网络后重试');
     } finally {
       loading = false;
       if (!_closing) notifyListeners();
     }
   }
 
-  void _start() => unawaited(
-    player.play().onError((error, stack) {
-      if (_closing) return;
-      this.error = '音频播放失败，请稍后重试';
-      notifyListeners();
-    }),
-  );
+  void _start() =>
+      unawaited(player.play().onError((error, stack) => _interrupted()));
 
   Future<void> toggle() async {
     if (loading || current == null) return;
@@ -191,8 +283,10 @@ class Playback extends ChangeNotifier {
   void dispose() {
     _closing = true;
     _timer.cancel();
+    _cancelBufferTimer();
     unawaited(save());
     unawaited(_indexSubscription.cancel());
+    unawaited(_stateSubscription.cancel());
     unawaited(_errorSubscription.cancel());
     unawaited(player.dispose());
     super.dispose();

@@ -8,10 +8,13 @@ import 'package:just_audio_background/just_audio_background.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'hot_downloader.dart';
 import 'lyrics.dart';
+import 'lyric_sources.dart';
 import 'lyrics_view.dart';
 import 'playback.dart';
 import 'subsonic.dart';
+import 'updates.dart';
 
 const mint = Color(0xff70e6bb);
 const background = Color(0xff0c1418);
@@ -182,6 +185,7 @@ class _SignInState extends State<SignIn> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(actions: const [UpdateButton()]),
     body: SafeArea(
       child: Center(
         child: ConstrainedBox(
@@ -334,8 +338,11 @@ class _CoverState extends State<Cover> {
   }
 }
 
-String errorMessage(Object error) =>
-    error is ServerError ? error.message : '操作失败，请稍后重试';
+String errorMessage(Object error) => switch (error) {
+  ServerError(:final message) => message,
+  HotDownloaderError(:final message) => message,
+  _ => '操作失败，请稍后重试',
+};
 
 class LoadingView<T> extends StatelessWidget {
   const LoadingView({
@@ -371,35 +378,353 @@ class LoadingView<T> extends StatelessWidget {
   );
 }
 
+class OnlineSearchFallback extends StatefulWidget {
+  const OnlineSearchFallback({
+    super.key,
+    required this.query,
+    required this.openTrack,
+    required this.serverScope,
+  });
+  final String query;
+  final Future<void> Function(String) openTrack;
+  final String serverScope;
+
+  @override
+  State<OnlineSearchFallback> createState() => _OnlineSearchFallbackState();
+}
+
+class _OnlineSearchFallbackState extends State<OnlineSearchFallback> {
+  static const storage = FlutterSecureStorage();
+  String get storageKey => 'moyin_import_connection.${widget.serverScope}';
+  static const platformNames = {
+    'qqmusic': 'QQ 音乐',
+    'netease': '网易云音乐',
+    'kuwo': '酷我音乐',
+    'kugou': '酷狗音乐',
+  };
+
+  final address = TextEditingController();
+  final token = TextEditingController();
+  HotDownloaderClient? client;
+  List<OnlineSong> songs = [];
+  Timer? poll;
+  ImportJob? job;
+  int pollFailures = 0;
+  bool selecting = false;
+  bool loading = false;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(loadConnection());
+  }
+
+  Future<void> loadConnection() async {
+    try {
+      final saved = await storage.read(key: storageKey);
+      if (saved == null || !mounted || client != null) return;
+      final data = jsonDecode(saved) as Json;
+      address.text = text(data, 'address');
+      token.text = text(data, 'token');
+      client = HotDownloaderClient(address.text, token.text);
+      await searchOnline();
+    } on Object {
+      if (mounted) setState(() => error = '在线下载服务设置无法读取，请重新配置');
+    }
+  }
+
+  Future<void> configureAndSearch() async {
+    final form = GlobalKey<FormState>();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('连接墨音入库服务'),
+        content: Form(
+          key: form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: address,
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                decoration: const InputDecoration(labelText: 'HTTPS 服务地址'),
+                validator: (value) {
+                  try {
+                    final temporary = HotDownloaderClient(value ?? '', 'check');
+                    temporary.close();
+                    return null;
+                  } on HotDownloaderError catch (failure) {
+                    return failure.message;
+                  }
+                },
+              ),
+              const SizedBox(height: 12),
+              const Text('配置后，曲库未命中的搜索词会发送到服务器配置的在线曲源。'),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: token,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: const InputDecoration(labelText: '服务令牌'),
+                validator: (value) =>
+                    (value ?? '').trim().length < 16 ? '请输入有效的服务令牌' : null,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) Navigator.pop(context, true);
+            },
+            child: const Text('连接并搜索'),
+          ),
+        ],
+      ),
+    );
+    if (saved != true || !mounted) return;
+    try {
+      final next = HotDownloaderClient(address.text.trim(), token.text.trim());
+      await storage.write(
+        key: storageKey,
+        value: jsonEncode({
+          'address': next.base.toString(),
+          'token': token.text.trim(),
+        }),
+      );
+      if (!mounted) {
+        next.close();
+        return;
+      }
+      poll?.cancel();
+      client?.close();
+      client = next;
+      if (mounted) setState(() => error = null);
+      await searchOnline();
+    } on Object catch (failure) {
+      if (mounted) setState(() => error = errorMessage(failure));
+    }
+  }
+
+  Future<void> searchOnline() async {
+    if (loading) return;
+    final service = client;
+    if (service == null) {
+      await configureAndSearch();
+      return;
+    }
+    setState(() {
+      loading = true;
+      error = null;
+      songs = [];
+      job = null;
+    });
+    poll?.cancel();
+    pollFailures = 0;
+    try {
+      final result = await service.searchImport(widget.query);
+      if (!mounted) return;
+      setState(() {
+        songs = objects(result['songs']).map(OnlineSong.new).toList();
+        final current = result['job'];
+        job = current is Json ? ImportJob(current) : null;
+        if (job == null && songs.isEmpty) error = '没有找到可入库的在线版本';
+      });
+      schedulePoll();
+    } on Object catch (failure) {
+      if (mounted) setState(() => error = errorMessage(failure));
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Future<void> download(OnlineSong song) async {
+    final service = client;
+    if (service == null || selecting) return;
+    setState(() {
+      selecting = true;
+      error = null;
+    });
+    try {
+      final created = await service.startImport(text(song.data, 'choice'));
+      if (!mounted) return;
+      setState(() {
+        job = created;
+        songs = [];
+      });
+      pollFailures = 0;
+      schedulePoll();
+    } on Object catch (failure) {
+      if (mounted) setState(() => error = errorMessage(failure));
+    } finally {
+      if (mounted) setState(() => selecting = false);
+    }
+  }
+
+  void schedulePoll() {
+    poll?.cancel();
+    final service = client;
+    final current = job;
+    if (service == null || current == null || !current.pending) return;
+    poll = Timer(const Duration(seconds: 3), () async {
+      try {
+        final latest = await service.importStatus(current.id);
+        if (!mounted || client != service || job != current) return;
+        pollFailures = 0;
+        setState(() {
+          job = latest;
+          error = null;
+        });
+      } on Object catch (failure) {
+        if (!mounted || client != service || job != current) return;
+        if (++pollFailures >= 3) {
+          setState(() => error = errorMessage(failure));
+          return;
+        }
+      }
+      schedulePoll();
+    });
+  }
+
+  @override
+  void dispose() {
+    poll?.cancel();
+    address.dispose();
+    token.dispose();
+    client?.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '曲库未找到歌曲。用「歌名 - 歌手」搜索可自动匹配。',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+            IconButton(
+              tooltip: '设置在线入库服务',
+              onPressed: configureAndSearch,
+              icon: const Icon(Icons.settings_outlined),
+            ),
+          ],
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: loading || selecting ? null : searchOnline,
+            icon: loading
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.search),
+            label: Text(loading ? '正在搜索' : '搜索在线曲源'),
+          ),
+        ),
+        if (error != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(error!, style: const TextStyle(color: Colors.orange)),
+          ),
+        if (job case final current?)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(current.pending ? Icons.sync : Icons.library_music),
+            title: Text(current.label),
+            subtitle: current.message.isEmpty ? null : Text(current.message),
+            trailing: current.state == 'ready' && current.trackId.isNotEmpty
+                ? IconButton(
+                    tooltip: '播放已入库歌曲',
+                    icon: const Icon(Icons.play_arrow),
+                    onPressed: () async {
+                      try {
+                        await widget.openTrack(current.trackId);
+                      } on Object catch (failure) {
+                        if (mounted) {
+                          setState(() => error = errorMessage(failure));
+                        }
+                      }
+                    },
+                  )
+                : null,
+          ),
+        for (final song in songs)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.music_note),
+            title: Text(
+              song.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Text(
+              '${song.artist} · ${song.album} · ${platformNames[song.platform] ?? song.platform}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: IconButton(
+              tooltip: '下载到服务器曲库',
+              onPressed: selecting ? null : () => download(song),
+              icon: const Icon(Icons.download_outlined),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
 class CollectionPage<T> extends StatefulWidget {
   const CollectionPage({
     super.key,
     required this.title,
     required this.load,
     required this.render,
+    this.changes,
   });
   final String title;
   final Future<T> Function() load;
   final Widget Function(T) render;
+  final Listenable? changes;
   @override
   State<CollectionPage<T>> createState() => _CollectionPageState<T>();
 }
 
 class _CollectionPageState<T> extends State<CollectionPage<T>> {
   late Future<T> data = widget.load();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.changes?.addListener(refresh);
+  }
+
+  @override
+  void dispose() {
+    widget.changes?.removeListener(refresh);
+    super.dispose();
+  }
+
+  void refresh() => setState(() => data = widget.load());
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(widget.title)),
-    body: LoadingView<T>(
-      future: data,
-      render: widget.render,
-      retry: () {
-        final next = widget.load();
-        setState(() {
-          data = next;
-        });
-      },
-    ),
+    body: LoadingView<T>(future: data, render: widget.render, retry: refresh),
   );
 }
 
@@ -416,8 +741,12 @@ class _LibraryState extends State<Library> {
   late Future<List<Json>> collection;
   Future<List<Song>>? favorites;
   Future<Json>? results;
+  String submittedQuery = '';
   final query = TextEditingController();
   final pendingStars = <String>{};
+  final playlistChanges = ValueNotifier(0);
+  bool editingPlaylist = false;
+  String searchType = 'all';
   int page = 0;
   int category = 0;
   int albumOffset = 0;
@@ -434,6 +763,7 @@ class _LibraryState extends State<Library> {
   @override
   void dispose() {
     query.dispose();
+    playlistChanges.dispose();
     playback.dispose();
     super.dispose();
   }
@@ -454,6 +784,7 @@ class _LibraryState extends State<Library> {
     FocusScope.of(context).unfocus();
     final next = keyword.isEmpty ? null : server.search(keyword);
     setState(() {
+      submittedQuery = keyword;
       results = next;
     });
   }
@@ -461,7 +792,11 @@ class _LibraryState extends State<Library> {
   void showPlayer() => unawaited(
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => PlayerScreen(server: server, playback: playback),
+        builder: (_) => PlayerScreen(
+          server: server,
+          playback: playback,
+          addToPlaylist: (song) => editPlaylist(song: song),
+        ),
       ),
     ),
   );
@@ -499,6 +834,130 @@ class _LibraryState extends State<Library> {
     });
   }
 
+  Future<String?> playlistName() {
+    final form = GlobalKey<FormState>();
+    var name = '';
+    return showDialog<String>(
+      context: context,
+      builder: (context) {
+        void submit() {
+          if (form.currentState!.validate()) {
+            Navigator.pop(context, name.trim());
+          }
+        }
+
+        return AlertDialog(
+          title: const Text('新建歌单'),
+          content: Form(
+            key: form,
+            child: TextFormField(
+              autofocus: true,
+              textInputAction: TextInputAction.done,
+              decoration: const InputDecoration(labelText: '歌单名称'),
+              onChanged: (value) => name = value,
+              onFieldSubmitted: (_) => submit(),
+              validator: (value) =>
+                  (value ?? '').trim().isEmpty ? '请输入歌单名称' : null,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+            FilledButton(onPressed: submit, child: const Text('新建')),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<String?> selectPlaylist() {
+    late var playlists = server.playlists();
+    return showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => SafeArea(
+          child: SizedBox(
+            height: 320,
+            child: Column(
+              children: [
+                const ListTile(title: Text('添加到歌单')),
+                ListTile(
+                  leading: const Icon(Icons.add),
+                  title: const Text('新建歌单并添加'),
+                  onTap: () => Navigator.pop(context, ''),
+                ),
+                Expanded(
+                  child: LoadingView<List<Json>>(
+                    future: playlists,
+                    retry: () => update(() => playlists = server.playlists()),
+                    render: (items) {
+                      final writable = items.where((item) {
+                        final owner = text(item, 'owner');
+                        return text(item, 'id').isNotEmpty &&
+                            (owner.isEmpty || owner == server.login.username);
+                      }).toList();
+                      return writable.isEmpty
+                          ? const Center(child: Text('暂无可编辑的歌单'))
+                          : ListView.builder(
+                              itemCount: writable.length,
+                              itemBuilder: (_, index) {
+                                final item = writable[index];
+                                return ListTile(
+                                  title: Text(text(item, 'name')),
+                                  onTap: () =>
+                                      Navigator.pop(context, text(item, 'id')),
+                                );
+                              },
+                            );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> editPlaylist({Song? song}) async {
+    if (editingPlaylist) return;
+    editingPlaylist = true;
+    try {
+      final id = song == null ? '' : await selectPlaylist();
+      if (id == null || !mounted) return;
+      if (id.isEmpty) {
+        final name = await playlistName();
+        if (name == null || !mounted) return;
+        await server.createPlaylist(name, songId: song?.id);
+      } else if (song != null) {
+        final entries = await server.playlistSongs(id);
+        if (!mounted) return;
+        if (entries.any((entry) => entry.id == song.id)) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('歌曲已在歌单中')));
+          return;
+        }
+        await server.addToPlaylist(id, song.id);
+      }
+      if (!mounted) return;
+      if (page == 0 && category == 2) setState(loadCollection);
+      playlistChanges.value++;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(song == null ? '已新建歌单' : '已添加到歌单')),
+      );
+    } on Exception catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorMessage(error))));
+      }
+    } finally {
+      editingPlaylist = false;
+    }
+  }
+
   void openCollection(Json item, String type) {
     final id = text(item, 'id');
     final name = text(item, 'name');
@@ -522,13 +981,13 @@ class _LibraryState extends State<Library> {
           MaterialPageRoute(
             builder: (_) => CollectionPage<List<Song>>(
               title: name,
-              load: () => server.songs(
-                playlist ? 'getPlaylist' : 'getAlbum',
-                type,
-                playlist ? 'entry' : 'song',
-                {'id': id},
-              ),
-              render: songList,
+              load: () => playlist
+                  ? server.playlistSongs(id)
+                  : server.songs('getAlbum', 'album', 'song', {'id': id}),
+              changes: playlist ? playlistChanges : null,
+              render: (songs) => playlist && songs.isEmpty
+                  ? const Center(child: Text('可从歌曲菜单添加歌曲'))
+                  : songList(songs),
             ),
           ),
         ),
@@ -552,7 +1011,13 @@ class _LibraryState extends State<Library> {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     ),
-    subtitle: text(item, 'artist').isEmpty ? null : Text(text(item, 'artist')),
+    subtitle: type == 'playlist'
+        ? Text(
+            '${text(item, 'songCount').isEmpty ? '0' : text(item, 'songCount')} 首歌曲',
+          )
+        : text(item, 'artist').isEmpty
+        ? null
+        : Text(text(item, 'artist')),
     trailing: const Icon(Icons.chevron_right),
     onTap: () => openCollection(item, type),
   );
@@ -636,14 +1101,26 @@ class _LibraryState extends State<Library> {
 
   Widget songTile(List<Song> songs, int index) {
     final song = songs[index];
+    final subtitle = [song.artist, song.album]
+        .where((value) => value.trim().isNotEmpty && value != '[Unknown Album]')
+        .join(' · ');
     return ListTile(
       leading: Cover(server, song.cover, size: 48),
       title: Text(song.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(song.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: IconButton(
-        tooltip: '切换收藏',
-        icon: const Icon(Icons.favorite_border),
-        onPressed: () => toggleFavorite(song),
+      subtitle: Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis),
+      trailing: PopupMenuButton<String>(
+        tooltip: '歌曲操作',
+        onSelected: (action) {
+          if (action == 'playlist') {
+            unawaited(editPlaylist(song: song));
+          } else {
+            unawaited(toggleFavorite(song));
+          }
+        },
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: 'playlist', child: Text('添加到歌单')),
+          PopupMenuItem(value: 'favorite', child: Text('切换收藏')),
+        ],
       ),
       onTap: () => play(songs, index),
     );
@@ -676,6 +1153,25 @@ class _LibraryState extends State<Library> {
           ),
         ),
       ),
+      if (category == 2)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              TextButton.icon(
+                icon: const Icon(Icons.playlist_add),
+                label: const Text('新建歌单'),
+                onPressed: editPlaylist,
+              ),
+              IconButton(
+                tooltip: '刷新歌单',
+                icon: const Icon(Icons.refresh),
+                onPressed: () => setState(loadCollection),
+              ),
+            ],
+          ),
+        ),
       Expanded(
         child: LoadingView<List<Json>>(
           future: collection,
@@ -739,6 +1235,23 @@ class _LibraryState extends State<Library> {
           ),
         ),
       ),
+      if (results != null)
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final (type, label) in const [
+              ('all', '全部'),
+              ('song', '歌曲'),
+              ('album', '专辑'),
+              ('artist', '歌手'),
+            ])
+              ChoiceChip(
+                label: Text(label),
+                selected: searchType == type,
+                onSelected: (_) => setState(() => searchType = type),
+              ),
+          ],
+        ),
       Expanded(
         child: results == null
             ? const Center(child: Text('输入关键词搜索曲库'))
@@ -746,24 +1259,50 @@ class _LibraryState extends State<Library> {
                 future: results!,
                 retry: search,
                 render: (data) {
-                  final songs = objects(data['song'])
+                  List<Json> group(String type) =>
+                      searchType == 'all' || searchType == type
+                      ? objects(data[type])
+                      : [];
+                  final songs = group('song')
                       .map(Song.new)
                       .where((song) => song.id.isNotEmpty)
                       .toList();
-                  final albums = objects(data['album']);
-                  final artists = objects(data['artist']);
-                  if (songs.isEmpty && albums.isEmpty && artists.isEmpty) {
-                    return const Center(child: Text('未找到匹配结果'));
-                  }
+                  final albums = group('album');
+                  final artists = group('artist');
                   return ListView(
                     children: [
-                      if (songs.isNotEmpty) const ListTile(title: Text('歌曲')),
+                      if (songs.isEmpty)
+                        if (albums.isEmpty && artists.isEmpty)
+                          const ListTile(title: Text('曲库中没有匹配结果')),
+                      if (objects(data['song']).isEmpty &&
+                          objects(data['album']).isEmpty &&
+                          objects(data['artist']).isEmpty &&
+                          (searchType == 'all' || searchType == 'song'))
+                        OnlineSearchFallback(
+                          key: ValueKey(submittedQuery),
+                          query: submittedQuery,
+                          serverScope: server.login.base.toString(),
+                          openTrack: (id) async {
+                            final result = await server.request('getSong', {
+                              'id': id,
+                            });
+                            final item = result['song'];
+                            if (item is! Json || Song(item).id.isEmpty) {
+                              throw const ServerError('曲库还未返回这首歌');
+                            }
+                            if (mounted) play([Song(item)], 0);
+                          },
+                        ),
+                      if (searchType == 'all' && songs.isNotEmpty)
+                        const ListTile(title: Text('歌曲')),
                       for (var index = 0; index < songs.length; index++)
                         songTile(songs, index),
-                      if (albums.isNotEmpty) const ListTile(title: Text('专辑')),
+                      if (searchType == 'all' && albums.isNotEmpty)
+                        const ListTile(title: Text('专辑')),
                       for (final album in albums)
                         collectionTile(album, 'album'),
-                      if (artists.isNotEmpty) const ListTile(title: Text('歌手')),
+                      if (searchType == 'all' && artists.isNotEmpty)
+                        const ListTile(title: Text('歌手')),
                       for (final artist in artists)
                         collectionTile(artist, 'artist'),
                     ],
@@ -806,6 +1345,39 @@ class _LibraryState extends State<Library> {
     }
   }
 
+  Future<void> chooseStreamingQuality() async {
+    try {
+      final current = await playback.saveData;
+      if (!mounted) return;
+      final selected = await showDialog<bool>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('播放音质'),
+          children: [
+            for (final (value, label) in const [
+              (false, '原始音质'),
+              (true, '省流量 · MP3 96 kbps'),
+            ])
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, value),
+                child: Text(current == value ? '$label ✓' : label),
+              ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(24, 8, 24, 0),
+              child: Text('下次从曲库点播时生效。省流量模式需要服务器支持转码。'),
+            ),
+          ],
+        ),
+      );
+      if (selected != null && mounted) await playback.setSaveData(selected);
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('无法保存播放音质，请重试')));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -814,6 +1386,12 @@ class _LibraryState extends State<Library> {
         style: const TextStyle(fontWeight: FontWeight.w700),
       ),
       actions: [
+        IconButton(
+          onPressed: chooseStreamingQuality,
+          tooltip: '播放音质',
+          icon: const Icon(Icons.tune),
+        ),
+        const UpdateButton(),
         IconButton(
           onPressed: closing ? null : logout,
           tooltip: '退出服务器',
@@ -870,6 +1448,7 @@ class _LibraryState extends State<Library> {
           selectedIndex: page,
           onDestinationSelected: (target) => setState(() {
             page = target;
+            if (target == 0 && category == 2) loadCollection();
             if (target == 2) favorites = loadFavorites();
           }),
           destinations: const [
@@ -901,16 +1480,20 @@ class PlayButton extends StatelessWidget {
       final state = snapshot.data ?? playback.player.playerState;
       final playing =
           state.playing && state.processingState != ProcessingState.completed;
-      final loading =
-          playback.loading ||
-          state.processingState == ProcessingState.buffering;
+      final loading = playback.loading;
       final icon = loading
           ? const SizedBox.square(
               dimension: 22,
               child: CircularProgressIndicator(strokeWidth: 2),
             )
           : Icon(playing ? Icons.pause : Icons.play_arrow);
-      final label = playing ? '暂停' : '播放';
+      final label = loading
+          ? '正在连接音频'
+          : playback.error != null
+          ? '重试播放'
+          : playing
+          ? '暂停'
+          : '播放';
       return large
           ? IconButton.filled(
               tooltip: label,
@@ -931,43 +1514,160 @@ String durationLabel(Duration time) =>
     '${time.inMinutes}:${(time.inSeconds % 60).toString().padLeft(2, '0')}';
 
 class PlayerScreen extends StatefulWidget {
-  const PlayerScreen({super.key, required this.server, required this.playback});
+  const PlayerScreen({
+    super.key,
+    required this.server,
+    required this.playback,
+    required this.addToPlaylist,
+  });
   final Subsonic server;
   final Playback playback;
+  final Future<void> Function(Song) addToPlaylist;
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
+  static const autoLyricsKey = 'lyrics.autoOnline';
   double? seekValue;
   bool showLyrics = false;
   final lyricRequests = <String, Future<Lyrics>>{};
+  final lyricPreferences = SharedPreferencesAsync();
+  bool choosingLyrics = false;
   Playback get playback => widget.playback;
 
-  Widget lyricPanel(Song song) => LoadingView<Lyrics>(
-    key: ValueKey(song.id),
-    future: lyricRequests.putIfAbsent(
-      song.id,
-      () => widget.server.lyrics(song),
-    ),
-    retry: () => setState(() {
-      lyricRequests[song.id] = widget.server.lyrics(song);
-    }),
-    render: (lyrics) => lyrics.lines.isEmpty
-        ? const Center(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Text(
-                '服务器没有这首歌的歌词\n可在音乐目录添加同名 .lrc 后重新扫描',
-                textAlign: TextAlign.center,
-              ),
-            ),
-          )
-        : LyricsView(
-            key: ObjectKey(lyrics),
-            lyrics: lyrics,
-            playback: playback,
+  String lyricKey(Song song) =>
+      'lyrics.${jsonEncode([widget.server.login.base.toString(), widget.server.login.username, song.id])}';
+
+  Future<Lyrics> loadLyrics(Song song) async {
+    final key = lyricKey(song);
+    final saved = Lyrics.fromText(await lyricPreferences.getString(key) ?? '');
+    if (saved.lines.isNotEmpty) return saved;
+    final embedded = await widget.server.lyrics(song);
+    if (embedded.synced ||
+        !mounted ||
+        await lyricPreferences.getBool(autoLyricsKey) != true) {
+      return embedded;
+    }
+    final cacheKey = 'online.$key';
+    final cached = Lyrics.fromText(
+      await lyricPreferences.getString(cacheKey) ?? '',
+    );
+    final timedOnly = embedded.lines.isNotEmpty;
+    if (cached.synced || (!timedOnly && cached.lines.isNotEmpty)) return cached;
+    if (!mounted) return embedded;
+    try {
+      final raw = await findOnlineLyrics(song, timedOnly: timedOnly);
+      if (raw == null) return embedded;
+      await lyricPreferences.setString(cacheKey, raw);
+      return Lyrics.fromText(raw);
+    } on Exception {
+      if (timedOnly) return embedded;
+      throw const ServerError('自动在线匹配歌词失败，可重试或选择歌词来源');
+    }
+  }
+
+  Future<void> configureAutoLyrics() async {
+    try {
+      final enabled = await lyricPreferences.getBool(autoLyricsKey) ?? false;
+      if (!mounted) return;
+      final change = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('自动在线匹配歌词'),
+          content: Text(
+            '${enabled ? '当前已开启。' : '当前已关闭。'}打开歌词页时，若服务器没有带时间戳的歌词，墨音会把歌名和歌手发送给 LRCLIB 进行匹配。',
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, !enabled),
+              child: Text(enabled ? '关闭自动匹配' : '开启自动匹配'),
+            ),
+          ],
+        ),
+      );
+      if (change == null || !mounted) return;
+      await lyricPreferences.setBool(autoLyricsKey, change);
+      if (mounted) setState(lyricRequests.clear);
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('无法保存歌词设置，请重试')));
+      }
+    }
+  }
+
+  Future<void> changeLyrics(Song song) async {
+    if (choosingLyrics) return;
+    setState(() => choosingLyrics = true);
+    try {
+      final raw = await chooseLyrics(context, song);
+      if (raw == null || !mounted) return;
+      final lyrics = Lyrics.fromText(raw);
+      if (lyrics.lines.isEmpty) throw const FormatException('Empty lyrics');
+      await lyricPreferences.setString(lyricKey(song), raw);
+      if (mounted) {
+        setState(() {
+          lyricRequests[song.id] = Future.value(lyrics);
+        });
+      }
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('无法导入歌词，请选择 UTF-8 或带 BOM 的 UTF-16 LRC / TXT 文件。'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => choosingLyrics = false);
+    }
+  }
+
+  Widget lyricPanel(Song song) => Column(
+    children: [
+      Expanded(
+        child: LoadingView<Lyrics>(
+          key: ValueKey(song.id),
+          future: lyricRequests.putIfAbsent(song.id, () => loadLyrics(song)),
+          retry: () => setState(() {
+            lyricRequests[song.id] = loadLyrics(song);
+          }),
+          render: (lyrics) => lyrics.lines.isEmpty
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      '暂无可用歌词，可以导入文件或在线搜索。',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                )
+              : LyricsView(
+                  key: ObjectKey(lyrics),
+                  lyrics: lyrics,
+                  playback: playback,
+                ),
+        ),
+      ),
+      Wrap(
+        alignment: WrapAlignment.center,
+        children: [
+          TextButton(
+            onPressed: choosingLyrics ? null : () => changeLyrics(song),
+            child: const Text('选择歌词来源'),
+          ),
+          TextButton(
+            onPressed: configureAutoLyrics,
+            child: const Text('自动匹配设置'),
+          ),
+        ],
+      ),
+    ],
   );
 
   @override
@@ -975,6 +1675,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     appBar: AppBar(
       title: const Text('正在播放'),
       actions: [
+        ListenableBuilder(
+          listenable: playback,
+          builder: (context, _) {
+            final song = playback.current;
+            return IconButton(
+              tooltip: '添加到歌单',
+              onPressed: song == null ? null : () => widget.addToPlaylist(song),
+              icon: const Icon(Icons.playlist_add),
+            );
+          },
+        ),
         IconButton(
           tooltip: showLyrics ? '显示封面' : '歌词',
           isSelected: showLyrics,
@@ -1156,14 +1867,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           ),
                         ],
                       ),
-                      if (playback.error != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 14),
-                          child: Text(
-                            playback.error!,
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
+                      StreamBuilder<PlayerState>(
+                        stream: playback.player.playerStateStream,
+                        builder: (context, snapshot) {
+                          final state =
+                              snapshot.data ?? playback.player.playerState;
+                          final message =
+                              playback.error ??
+                              (playback.loading
+                                  ? '正在连接音频…'
+                                  : state.playing &&
+                                        state.processingState ==
+                                            ProcessingState.buffering
+                                  ? '正在缓冲…'
+                                  : null);
+                          if (message == null) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(message, textAlign: TextAlign.center),
+                          );
+                        },
+                      ),
                       const SizedBox(height: 4),
                       TextButton.icon(
                         icon: const Icon(Icons.queue_music),
