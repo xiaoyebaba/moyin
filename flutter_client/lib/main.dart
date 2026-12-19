@@ -130,15 +130,11 @@ class _YinliuAppState extends State<YinliuApp> {
         fillColor: panel.withValues(alpha: .52),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: Colors.white.withValues(alpha: .08),
-          ),
+          borderSide: BorderSide(color: Colors.white.withValues(alpha: .08)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: Colors.white.withValues(alpha: .08),
-          ),
+          borderSide: BorderSide(color: Colors.white.withValues(alpha: .08)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
@@ -428,7 +424,7 @@ class _OnlineSearchFallbackState extends State<OnlineSearchFallback> {
     'kugou': '酷狗音乐',
   };
 
-  final address = TextEditingController();
+  final address = TextEditingController(text: 'https://import.moyin.us.ci');
   final token = TextEditingController();
   HotDownloaderClient? client;
   List<OnlineSong> songs = [];
