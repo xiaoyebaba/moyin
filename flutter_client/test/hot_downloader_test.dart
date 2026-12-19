@@ -64,6 +64,12 @@ void main() {
             'job': {'id': 'fixture', 'state': 'ready', 'trackId': 'nav-track'},
           }),
         );
+      } else if (request.uri.path == '/moyin/import/jobs') {
+        response.write(
+          jsonEncode({
+            'job': {'id': 'fixture', 'state': 'queued'},
+          }),
+        );
       } else if (request.uri.path == '/api/tasks') {
         response.write(
           jsonEncode({
@@ -91,6 +97,21 @@ void main() {
     final indexed = await client.importStatus('fixture');
     expect(indexed.pending, isFalse);
     expect(indexed.trackId, 'nav-track');
+  });
+
+  test('backup download is requested only when explicitly selected', () async {
+    expect(const OnlineSong({}).supportsBackupDownload, isFalse);
+    expect(
+      const OnlineSong({'backupDownload': true}).supportsBackupDownload,
+      isTrue,
+    );
+    await client.startImport('choice-id');
+    await client.startImport('choice-id', useBackup: true);
+    expect(requests.first['payload'], {'choice': 'choice-id'});
+    expect(requests.last['payload'], {
+      'choice': 'choice-id',
+      'method': 'backup',
+    });
   });
 
   test(

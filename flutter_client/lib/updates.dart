@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'liquid_glass.dart';
+
 const androidBridge = MethodChannel('moyin/android');
 
 int? compareVersions(String first, String second) {
@@ -68,7 +70,7 @@ class UpdateButton extends StatelessWidget {
   const UpdateButton({super.key});
 
   @override
-  Widget build(BuildContext context) => IconButton(
+  Widget build(BuildContext context) => LiquidGlassButton(
     tooltip: '检查更新',
     icon: const Icon(Icons.system_update_alt),
     onPressed: () => showDialog<void>(

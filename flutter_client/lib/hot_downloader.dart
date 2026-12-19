@@ -14,6 +14,7 @@ class OnlineSong {
   String get artist => text(data, 'artist');
   String get album => text(data, 'album');
   String get coverUrl => text(data, 'coverUrl');
+  bool get supportsBackupDownload => data['backupDownload'] == true;
   List<Json> get qualities => objects(data['qualities']);
   String get preferredQuality =>
       qualities.isEmpty ? '' : text(qualities.first, 'quality');
@@ -106,8 +107,14 @@ class HotDownloaderClient {
   Future<Json> searchImport(String keyword) =>
       _request('POST', '/moyin/import/search', {'keyword': keyword});
 
-  Future<ImportJob> startImport(String choice) async => ImportJob(
-    (await _request('POST', '/moyin/import/jobs', {'choice': choice}))['job']
+  Future<ImportJob> startImport(
+    String choice, {
+    bool useBackup = false,
+  }) async => ImportJob(
+    (await _request('POST', '/moyin/import/jobs', {
+          'choice': choice,
+          if (useBackup) 'method': 'backup',
+        }))['job']
         as Json,
   );
 

@@ -29,6 +29,12 @@ node --env-file=tools/hotdownloader/import.env tools/hotdownloader/import-servic
 
 给手机或外网使用时，将 HTTPS 子域名指向 `127.0.0.1:8788`。墨音在「设置在线入库服务」中填 HTTPS 地址和 `MOYIN_IMPORT_TOKEN`。下载器管理界面仍在 `127.0.0.1:8787`，使用独立的 `HOTDOWNLOADER_TOKEN`。
 
+### 可选的备用下载
+
+服务器管理员有获准集成的下载接口时，可在本机私有环境文件设置 `MOYIN_BACKUP_DOWNLOAD_URL` 和独立的 `MOYIN_BACKUP_DOWNLOAD_TOKEN`，然后重启入库服务。墨音从候选歌曲的下载按钮打开「常规下载」和「备用下载」。设置留空时，下载按钮继续走 HotDownloader。自动精确匹配也继续走 HotDownloader。要手动选择方式，可以只用歌名搜索，再从候选列表点下载。
+
+接口须接受 HTTPS `POST` 和自己的 Bearer 令牌，请求 JSON 包含 `platform`、`songId` 和 `quality`，成功时直接返回已授权的完整 MP3 或 FLAC 音频，`Content-Type` 为 `audio/mpeg` 或 `audio/flac`。服务端不跟随重定向。备用下载复用原有暂存、音频校验、标签写入和 Navidrome 扫描流程。
+
 ## 服务器曲库标签
 
 在 Navidrome 所在主机执行 `tools/embed-library-tags.mjs`。需要 Node.js 24 以及 `ffmpeg`、`ffprobe`。用 `--bin` 指定这两个程序所在目录。`--library` 填 Navidrome 的音乐目录。

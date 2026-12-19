@@ -12,6 +12,7 @@ import 'hot_downloader.dart';
 import 'lyrics.dart';
 import 'lyric_sources.dart';
 import 'lyrics_view.dart';
+import 'liquid_glass.dart';
 import 'playback.dart';
 import 'subsonic.dart';
 import 'updates.dart';
@@ -102,21 +103,25 @@ class _YinliuAppState extends State<YinliuApp> {
   Widget build(BuildContext context) => MaterialApp(
     title: appName,
     debugShowCheckedModeBanner: false,
+    builder: (context, child) => Stack(
+      fit: StackFit.expand,
+      children: [const LiquidGlassBackdrop(), child ?? const SizedBox.shrink()],
+    ),
     theme: ThemeData(
       brightness: Brightness.dark,
-      scaffoldBackgroundColor: background,
+      scaffoldBackgroundColor: Colors.transparent,
       colorScheme: ColorScheme.fromSeed(
         seedColor: mint,
         brightness: Brightness.dark,
       ).copyWith(primary: mint, surface: panel),
       appBarTheme: const AppBarTheme(
-        backgroundColor: background,
+        backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         centerTitle: false,
       ),
       navigationBarTheme: const NavigationBarThemeData(
-        backgroundColor: background,
-        indicatorColor: Color(0xff254339),
+        backgroundColor: Colors.transparent,
+        indicatorColor: Color(0x3870e6bb),
         elevation: 0,
         height: 62,
       ),
@@ -207,62 +212,70 @@ class _SignInState extends State<SignIn> {
               const SizedBox(height: 8),
               const Text('使用 Navidrome 或兼容 Subsonic 的自建音乐服务器。'),
               const SizedBox(height: 28),
-              TextField(
-                key: const Key('server-address'),
-                controller: address,
-                enabled: !working,
-                autocorrect: false,
-                keyboardType: TextInputType.url,
-                textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(
-                  labelText: '服务器地址',
-                  hintText: 'https://music.example.com',
-                  prefixIcon: Icon(Icons.dns_outlined),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                key: const Key('server-user'),
-                controller: username,
-                enabled: !working,
-                autocorrect: false,
-                textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(
-                  labelText: '用户名',
-                  prefixIcon: Icon(Icons.person_outline),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                key: const Key('server-password'),
-                controller: password,
-                enabled: !working,
-                obscureText: true,
-                autocorrect: false,
-                enableSuggestions: false,
-                onSubmitted: (_) => submit(),
-                decoration: const InputDecoration(
-                  labelText: '密码',
-                  prefixIcon: Icon(Icons.lock_outline),
-                ),
-              ),
-              if (error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Text(
-                    error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+              LiquidGlass(
+                padding: const EdgeInsets.all(20),
+                radius: 26,
+                child: Column(
+                  children: [
+                    TextField(
+                      key: const Key('server-address'),
+                      controller: address,
+                      enabled: !working,
+                      autocorrect: false,
+                      keyboardType: TextInputType.url,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: '服务器地址',
+                        hintText: 'https://music.example.com',
+                        prefixIcon: Icon(Icons.dns_outlined),
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      key: const Key('server-user'),
+                      controller: username,
+                      enabled: !working,
+                      autocorrect: false,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: '用户名',
+                        prefixIcon: Icon(Icons.person_outline),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      key: const Key('server-password'),
+                      controller: password,
+                      enabled: !working,
+                      obscureText: true,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      onSubmitted: (_) => submit(),
+                      decoration: const InputDecoration(
+                        labelText: '密码',
+                        prefixIcon: Icon(Icons.lock_outline),
+                      ),
+                    ),
+                    if (error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Text(
+                          error!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 20),
+                    FilledButton(
+                      onPressed: working ? null : submit,
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(52),
+                      ),
+                      child: Text(working ? '正在连接…' : '连接服务器'),
+                    ),
+                  ],
                 ),
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: working ? null : submit,
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(52),
-                ),
-                child: Text(working ? '正在连接…' : '连接服务器'),
               ),
             ],
           ),
@@ -553,7 +566,34 @@ class _OnlineSearchFallbackState extends State<OnlineSearchFallback> {
       error = null;
     });
     try {
-      final created = await service.startImport(text(song.data, 'choice'));
+      final useBackup = song.supportsBackupDownload
+          ? await showModalBottomSheet<bool>(
+              context: context,
+              builder: (context) => SafeArea(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ListTile(title: Text(song.title)),
+                    ListTile(
+                      leading: const Icon(Icons.download_outlined),
+                      title: const Text('常规下载'),
+                      onTap: () => Navigator.pop(context, false),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.alt_route),
+                      title: const Text('备用下载'),
+                      onTap: () => Navigator.pop(context, true),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : false;
+      if (useBackup == null || !mounted || client != service) return;
+      final created = await service.startImport(
+        text(song.data, 'choice'),
+        useBackup: useBackup,
+      );
       if (!mounted) return;
       setState(() {
         job = created;
@@ -1137,19 +1177,23 @@ class _LibraryState extends State<Library> {
     children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-        child: SizedBox(
-          width: double.infinity,
-          child: SegmentedButton<int>(
-            segments: const [
-              ButtonSegment(value: 0, label: Text('专辑')),
-              ButtonSegment(value: 1, label: Text('歌手')),
-              ButtonSegment(value: 2, label: Text('歌单')),
-            ],
-            selected: {category},
-            onSelectionChanged: (selection) => setState(() {
-              category = selection.first;
-              loadCollection();
-            }),
+        child: LiquidGlass(
+          radius: 20,
+          padding: const EdgeInsets.all(4),
+          child: SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<int>(
+              segments: const [
+                ButtonSegment(value: 0, label: Text('专辑')),
+                ButtonSegment(value: 1, label: Text('歌手')),
+                ButtonSegment(value: 2, label: Text('歌单')),
+              ],
+              selected: {category},
+              onSelectionChanged: (selection) => setState(() {
+                category = selection.first;
+                loadCollection();
+              }),
+            ),
           ),
         ),
       ),
@@ -1221,16 +1265,21 @@ class _LibraryState extends State<Library> {
     children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-        child: TextField(
-          controller: query,
-          textInputAction: TextInputAction.search,
-          onSubmitted: (_) => search(),
-          decoration: InputDecoration(
-            labelText: '搜索歌曲、专辑或歌手',
-            suffixIcon: IconButton(
-              tooltip: '搜索',
-              icon: const Icon(Icons.search),
-              onPressed: search,
+        child: LiquidGlass(
+          radius: 18,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: TextField(
+            controller: query,
+            textInputAction: TextInputAction.search,
+            onSubmitted: (_) => search(),
+            decoration: InputDecoration(
+              filled: false,
+              labelText: '搜索歌曲、专辑或歌手',
+              suffixIcon: IconButton(
+                tooltip: '搜索',
+                icon: const Icon(Icons.search),
+                onPressed: search,
+              ),
             ),
           ),
         ),
@@ -1386,16 +1435,16 @@ class _LibraryState extends State<Library> {
         style: const TextStyle(fontWeight: FontWeight.w700),
       ),
       actions: [
-        IconButton(
-          onPressed: chooseStreamingQuality,
+        LiquidGlassButton(
           tooltip: '播放音质',
           icon: const Icon(Icons.tune),
+          onPressed: chooseStreamingQuality,
         ),
         const UpdateButton(),
-        IconButton(
-          onPressed: closing ? null : logout,
+        LiquidGlassButton(
           tooltip: '退出服务器',
           icon: const Icon(Icons.logout_outlined),
+          onPressed: closing ? null : logout,
         ),
       ],
     ),
@@ -1411,21 +1460,19 @@ class _LibraryState extends State<Library> {
         _ => libraryBody(),
       },
     ),
-    bottomNavigationBar: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ListenableBuilder(
-          listenable: playback,
-          builder: (context, _) {
-            final song = playback.current;
-            if (song == null) return const SizedBox.shrink();
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-              child: Material(
-                color: panel,
-                borderRadius: BorderRadius.circular(16),
-                clipBehavior: Clip.antiAlias,
-                child: ListTile(
+    bottomNavigationBar: Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: LiquidGlass(
+        radius: 28,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListenableBuilder(
+              listenable: playback,
+              builder: (context, _) {
+                final song = playback.current;
+                if (song == null) return const SizedBox.shrink();
+                return ListTile(
                   leading: Cover(server, song.cover, size: 42),
                   title: Text(
                     song.title,
@@ -1439,31 +1486,31 @@ class _LibraryState extends State<Library> {
                   ),
                   trailing: PlayButton(playback),
                   onTap: showPlayer,
-                ),
-              ),
-            );
-          },
-        ),
-        NavigationBar(
-          selectedIndex: page,
-          onDestinationSelected: (target) => setState(() {
-            page = target;
-            if (target == 0 && category == 2) loadCollection();
-            if (target == 2) favorites = loadFavorites();
-          }),
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.library_music_outlined),
-              label: '曲库',
+                );
+              },
             ),
-            NavigationDestination(icon: Icon(Icons.search), label: '搜索'),
-            NavigationDestination(
-              icon: Icon(Icons.favorite_border),
-              label: '收藏',
+            NavigationBar(
+              selectedIndex: page,
+              onDestinationSelected: (target) => setState(() {
+                page = target;
+                if (target == 0 && category == 2) loadCollection();
+                if (target == 2) favorites = loadFavorites();
+              }),
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.library_music_outlined),
+                  label: '曲库',
+                ),
+                NavigationDestination(icon: Icon(Icons.search), label: '搜索'),
+                NavigationDestination(
+                  icon: Icon(Icons.favorite_border),
+                  label: '收藏',
+                ),
+              ],
             ),
           ],
         ),
-      ],
+      ),
     ),
   );
 }
@@ -1494,18 +1541,13 @@ class PlayButton extends StatelessWidget {
           : playing
           ? '暂停'
           : '播放';
-      return large
-          ? IconButton.filled(
-              tooltip: label,
-              iconSize: 36,
-              onPressed: loading ? null : playback.toggle,
-              icon: icon,
-            )
-          : IconButton(
-              tooltip: label,
-              onPressed: loading ? null : playback.toggle,
-              icon: icon,
-            );
+      return LiquidGlassButton(
+        tooltip: label,
+        icon: icon,
+        onPressed: loading ? null : playback.toggle,
+        size: large ? 76 : 48,
+        prominent: large,
+      );
     },
   );
 }
@@ -1679,19 +1721,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
           listenable: playback,
           builder: (context, _) {
             final song = playback.current;
-            return IconButton(
+            return LiquidGlassButton(
               tooltip: '添加到歌单',
-              onPressed: song == null ? null : () => widget.addToPlaylist(song),
               icon: const Icon(Icons.playlist_add),
+              onPressed: song == null ? null : () => widget.addToPlaylist(song),
             );
           },
         ),
-        IconButton(
+        LiquidGlassButton(
           tooltip: showLyrics ? '显示封面' : '歌词',
-          isSelected: showLyrics,
-          onPressed: () => setState(() => showLyrics = !showLyrics),
           icon: const Icon(Icons.lyrics_outlined),
           selectedIcon: const Icon(Icons.album_outlined),
+          selected: showLyrics,
+          onPressed: () => setState(() => showLyrics = !showLyrics),
         ),
       ],
     ),
@@ -1707,15 +1749,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
                   child: showLyrics
-                      ? DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: panel,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(20),
-                            child: lyricPanel(song),
-                          ),
+                      ? LiquidGlass(
+                          radius: 20,
+                          blur: 18,
+                          child: lyricPanel(song),
                         )
                       : LayoutBuilder(
                           builder: (context, constraints) {
@@ -1772,21 +1809,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                       .clamp(0.0, maximum);
                               return Column(
                                 children: [
-                                  Slider(
-                                    value: position,
-                                    max: maximum,
-                                    onChanged: playback.loading
-                                        ? null
-                                        : (value) =>
-                                              setState(() => seekValue = value),
-                                    onChangeEnd: (value) {
-                                      setState(() => seekValue = null);
-                                      unawaited(
-                                        playback.seek(
-                                          Duration(milliseconds: value.round()),
-                                        ),
-                                      );
-                                    },
+                                  LiquidGlass(
+                                    radius: 20,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    blur: 12,
+                                    child: Slider(
+                                      value: position,
+                                      max: maximum,
+                                      onChanged: playback.loading
+                                          ? null
+                                          : (value) => setState(
+                                              () => seekValue = value,
+                                            ),
+                                      onChangeEnd: (value) {
+                                        setState(() => seekValue = null);
+                                        unawaited(
+                                          playback.seek(
+                                            Duration(
+                                              milliseconds: value.round(),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
                                   ),
                                   Row(
                                     mainAxisAlignment:
@@ -1816,29 +1863,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             stream: playback.player.shuffleModeEnabledStream,
                             builder: (context, snapshot) {
                               final enabled = snapshot.data ?? false;
-                              return IconButton(
+                              return LiquidGlassButton(
                                 tooltip: enabled ? '关闭随机播放' : '开启随机播放',
                                 icon: Icon(
                                   Icons.shuffle,
                                   color: enabled ? mint : null,
                                 ),
+                                selected: enabled,
                                 onPressed: playback.loading
                                     ? null
                                     : () => playback.setShuffle(!enabled),
                               );
                             },
                           ),
-                          IconButton(
+                          LiquidGlassButton(
                             tooltip: '上一首',
-                            icon: const Icon(Icons.skip_previous),
+                            icon: const Icon(Icons.skip_previous_rounded),
                             onPressed: playback.loading
                                 ? null
                                 : () => playback.skipAdjacent(previous: true),
                           ),
                           PlayButton(playback, large: true),
-                          IconButton(
+                          LiquidGlassButton(
                             tooltip: '下一首',
-                            icon: const Icon(Icons.skip_next),
+                            icon: const Icon(Icons.skip_next_rounded),
                             onPressed: playback.loading
                                 ? null
                                 : () => playback.skipAdjacent(previous: false),
@@ -1847,7 +1895,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             stream: playback.player.loopModeStream,
                             builder: (context, snapshot) {
                               final mode = snapshot.data ?? LoopMode.off;
-                              return IconButton(
+                              return LiquidGlassButton(
                                 tooltip: switch (mode) {
                                   LoopMode.off => '顺序播放，切换为列表循环',
                                   LoopMode.all => '列表循环，切换为单曲循环',
@@ -1859,6 +1907,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                       : Icons.repeat,
                                   color: mode == LoopMode.off ? null : mint,
                                 ),
+                                selected: mode != LoopMode.off,
                                 onPressed: playback.loading
                                     ? null
                                     : playback.cycleLoop,
