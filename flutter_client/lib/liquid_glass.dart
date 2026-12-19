@@ -16,17 +16,33 @@ class LiquidGlassBackdrop extends StatelessWidget {
       Positioned(
         top: -190,
         left: -150,
-        child: _AmbientGlow(size: 410, color: Color(0x3870e6bb)),
+        child: _AmbientGlow(size: 460, color: Color(0x4a70e6bb)),
       ),
       Positioned(
-        top: 210,
-        right: -250,
-        child: _AmbientGlow(size: 520, color: Color(0x183b8ca2)),
+        top: 120,
+        right: -230,
+        child: _AmbientGlow(size: 500, color: Color(0x263b8ca2)),
       ),
       Positioned(
-        bottom: -300,
-        left: 25,
-        child: _AmbientGlow(size: 580, color: Color(0x1c70e6bb)),
+        bottom: -260,
+        left: -80,
+        child: _AmbientGlow(size: 620, color: Color(0x2870e6bb)),
+      ),
+      Positioned.fill(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color(0x0870e6bb),
+                Color(0x00000000),
+                Color(0x10000000),
+              ],
+              stops: [0, .48, 1],
+            ),
+          ),
+        ),
       ),
     ],
   );
@@ -71,36 +87,57 @@ class LiquidGlass extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final surface = tint ?? scheme.surface.withValues(alpha: .38);
-    final border = Colors.white.withValues(alpha: .16);
+    final surface = tint ?? scheme.surface;
+    final border = Colors.white.withValues(alpha: .22);
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+        filter: ui.ImageFilter.blur(sigmaX: blur + 4, sigmaY: blur + 4),
         child: DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
-                Colors.white.withValues(alpha: .08),
-                surface.withValues(alpha: .3),
-                Colors.white.withValues(alpha: .025),
+                Colors.white.withValues(alpha: .15),
+                surface.withValues(alpha: .25),
+                liquidGlassAccent.withValues(alpha: .055),
+                Colors.black.withValues(alpha: .12),
               ],
-              stops: const [0, .42, 1],
+              stops: const [0, .24, .68, 1],
             ),
             borderRadius: BorderRadius.circular(radius),
             border: Border.all(color: border),
             boxShadow: [
               BoxShadow(
-                color: liquidGlassAccent.withValues(alpha: .045),
-                blurRadius: 24,
-                spreadRadius: -10,
+                color: liquidGlassAccent.withValues(alpha: .08),
+                blurRadius: 28,
+                spreadRadius: -8,
               ),
             ],
           ),
-          child: Padding(padding: padding, child: child),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.white.withValues(alpha: .06),
+                          Colors.transparent,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Padding(padding: padding, child: child),
+            ],
+          ),
         ),
       ),
     );
@@ -156,31 +193,31 @@ class _LiquidGlassButtonState extends State<LiquidGlassButton> {
             child: ClipRRect(
               borderRadius: radius,
               child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                       colors: [
-                        Colors.white.withValues(alpha: active ? .2 : .1),
-                        scheme.surface.withValues(alpha: active ? .48 : .35),
+                        Colors.white.withValues(alpha: active ? .25 : .14),
+                        scheme.surface.withValues(alpha: active ? .38 : .26),
                         liquidGlassAccent.withValues(
-                          alpha: active ? .14 : .045,
+                          alpha: active ? .16 : .06,
                         ),
-                        Colors.white.withValues(alpha: .015),
+                        Colors.black.withValues(alpha: .1),
                       ],
                     ),
                     borderRadius: radius,
                     border: Border.all(
-                      color: Colors.white.withValues(alpha: active ? .32 : .18),
+                      color: Colors.white.withValues(alpha: active ? .42 : .24),
                     ),
                     boxShadow: [
                       BoxShadow(
                         color: liquidGlassAccent.withValues(
-                          alpha: active ? .2 : .07,
+                          alpha: active ? .24 : .1,
                         ),
-                        blurRadius: active ? 22 : 14,
+                        blurRadius: active ? 24 : 16,
                         spreadRadius: -6,
                       ),
                     ],
