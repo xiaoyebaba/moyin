@@ -1,0 +1,21 @@
+services:
+  music-dl:
+    image: guohuiyuan/go-music-dl:latest
+    container_name: music-dl
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8080"
+    volumes:
+      - type: bind
+        source: ./music-dl-data
+        target: /home/appuser/data
+        bind:
+          create_host_path: true
+      - type: bind
+        source: D:/NavidromeMusic/_待入库/下载
+        target: /home/appuser/data/downloads
+        bind:
+          create_host_path: true
+    environment:
+      - TZ=Asia/Shanghai
+    command: ["./music-dl", "web", "--port", "8080", "--no-browser"]

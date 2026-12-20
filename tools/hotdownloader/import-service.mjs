@@ -6,12 +6,12 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath } from 'node:url';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 const exec = promisify(execFile);
-const tagScript = new URL('../embed-library-tags.mjs', import.meta.url);
+const taggerImage = process.env.MOYIN_TAGGER_IMAGE || 'moyin-music-tagger:local';
+const dockerExecutable = process.env.MOYIN_DOCKER || 'docker';
 const env = process.env;
 const required = (name) => {
   if (!env[name]) throw new Error(`Set ${name}`);
@@ -281,17 +281,12 @@ async function publish(job, source, song) {
         const found = await existingFile(sidecar);
         if (found?.isFile() && found.size <= 8 * 1024 * 1024) await fs.copyFile(sidecar, path.join(work, `track${suffix}`));
       }
-      const args = ['--library', work, '--report', report, '--bin', bin];
-      await exec(process.execPath, [fileURLToPath(tagScript), 'preview', ...args,
-        ...(env.MOYIN_ONLINE_TAGS === '1' ? ['--online'] : [])], { timeout: 90000 });
-      const [header, row] = (await fs.readFile(report, 'utf8')).trim().split(/\r?\n/).map(JSON.parse);
-      for (const field of ['title', 'artist', 'album']) {
-        if (!row[field] && song[field]) row.fields[field] = song[field];
-      }
-      if (Object.keys(row.fields).length || row.cover || row.localCover) {
-        await fs.writeFile(report, `${JSON.stringify(header)}\n${JSON.stringify(row)}\n`);
-        await exec(process.execPath, [fileURLToPath(tagScript), 'apply', ...args, '--backup', `${work}-original`], { timeout: 180000 });
-      }
+      const taggerArgs = ['run', '--rm', '-v', `${work}:/work`, taggerImage,
+        '--file', `/work/track${extension}`, '--artist', String(song.artist || ''),
+        '--title', String(song.title || ''), '--album', String(song.album || '')];
+      if (env.MOYIN_ONLINE_TAGS === '1') taggerArgs.push('--network');
+      if (env.MOYIN_MUSIC_TAGGER_CLEAR === '1') taggerArgs.push('--clear-tags');
+      await exec(dockerExecutable, taggerArgs, { timeout: 180000 });
       const checked = await exec(executable('ffprobe'), ['-v', 'error', '-select_streams', 'a', '-show_entries',
         'stream=codec_name:format=duration:format_tags=title,artist', '-of', 'json', audio], { timeout: 15000 });
       const { streams, format } = JSON.parse(checked.stdout);

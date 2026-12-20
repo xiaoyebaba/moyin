@@ -6,10 +6,12 @@
 !/tools/
 /tools/*
 !/tools/mock-server.js
-!/tools/embed-library-tags.mjs
 /flutter_client/android/.kotlin/
 !/tools/hotdownloader/
 /tools/hotdownloader/*
 !/tools/hotdownloader/compose.yaml
 !/tools/hotdownloader/import-service.mjs
 !/tools/hotdownloader/import.env.example
+!/tools/registration/
+!/tools/music-tagger/
+!/tools/music-dl-compose.yml

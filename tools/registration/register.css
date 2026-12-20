@@ -1,0 +1,27 @@
+:root {
+  color-scheme: dark;
+  font-family: Inter, 'Microsoft YaHei', system-ui, sans-serif;
+  background: #111416;
+  color: #f3f4ed;
+  line-height: 1.55;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; padding: 28px 16px; min-height: 100svh; display: grid; place-items: center; }
+main { width: min(100%, 460px); padding: clamp(24px, 6vw, 44px); border: 1px solid #394139; border-radius: 24px; background: #1b221e; }
+header { display: flex; align-items: center; gap: 12px; color: #c7dc9f; font-size: 0.9rem; font-weight: 700; }
+.mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; color: #162211; background: #c7dc9f; font-size: 1.25rem; }
+h1 { font-size: clamp(1.65rem, 5vw, 2.25rem); margin: 24px 0 6px; line-height: 1.25; }
+.intro { color: #bfc7ba; margin: 0 0 25px; font-size: 0.92rem; }
+form:not([hidden]) { display: grid; }
+label { margin: 12px 0 5px; font-size: 0.88rem; font-weight: 600; }
+input, button { font: inherit; border-radius: 9px; width: 100%; padding: 10px 12px; }
+input { border: 1px solid #505c50; color: #f3f4ed; background: #131915; }
+small { margin-top: 4px; color: #bfc7ba; font-size: 0.76rem; }
+button { margin-top: 23px; border: 0; background: #c7dc9f; color: #172014; font-weight: 750; cursor: pointer; }
+button:disabled { opacity: 0.65; cursor: wait; }
+a { color: #c7dc9f; }
+:focus-visible { outline: 2px solid #c7dc9f; outline-offset: 3px; }
+.login { display: inline-block; margin-top: 17px; font-size: 0.88rem; }
+#status { margin: 15px 0 0; overflow-wrap: anywhere; }
+#status[data-error] { color: #ffb8a7; }

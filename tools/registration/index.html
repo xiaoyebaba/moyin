@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>创建听众账号 · 墨音</title>
+  <link rel="stylesheet" href="/register/register.css">
+  <script src="/register/register.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="mark" aria-hidden="true">♫</span>
+      <span>墨音音乐库</span>
+    </header>
+    <h1>创建听众账号</h1>
+    <p class="intro">使用朋友发来的邀请码注册。注册后可以用同一个账号登录 Navidrome 和墨音。</p>
+    <form id="registration">
+      <label for="invite">邀请码</label>
+      <input id="invite" required maxlength="32" autocomplete="off" spellcheck="false">
+      <label for="username">用户名</label>
+      <input id="username" required minlength="3" maxlength="32" pattern="[a-z0-9][a-z0-9_.\-]{2,31}" autocapitalize="none" autocomplete="username" spellcheck="false" aria-describedby="username-hint">
+      <small id="username-hint">3–32 个字符，可用小写字母、数字、点、下划线和连字符。</small>
+      <label for="password">密码</label>
+      <input id="password" type="password" required minlength="10" autocomplete="new-password" aria-describedby="password-hint">
+      <small id="password-hint">至少 10 个字符，最多 72 字节。</small>
+      <button type="submit">注册</button>
+    </form>
+    <p id="status" role="status" aria-live="polite" hidden></p>
+    <a class="login" href="/register/request/">注册后求曲 <span aria-hidden="true">→</span></a>
+    <a class="login" href="https://music.moyin.us.ci/app/">前往 Navidrome 登录 <span aria-hidden="true">↗</span></a>
+  </main>
+</body>
+</html>
