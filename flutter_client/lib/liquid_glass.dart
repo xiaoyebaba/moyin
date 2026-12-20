@@ -2,8 +2,11 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
-const liquidGlassAccent = Color(0xff70e6bb);
-const liquidGlassBackground = Color(0xff0c1418);
+const liquidGlassAccent = Color(0xff765fd2);
+const liquidGlassBackground = Color(0xfff6f4fb);
+const _liquidGlassInk = Color(0xff302b41);
+const _liquidGlassEdge = Color(0xff827a96);
+const _iceBlue = Color(0xff62c4d5);
 
 class LiquidGlassBackdrop extends StatelessWidget {
   const LiquidGlassBackdrop({super.key});
@@ -14,19 +17,19 @@ class LiquidGlassBackdrop extends StatelessWidget {
     children: [
       ColoredBox(color: liquidGlassBackground),
       Positioned(
-        top: -190,
-        left: -150,
-        child: _AmbientGlow(size: 460, color: Color(0x4a70e6bb)),
+        top: -220,
+        left: -200,
+        child: _AmbientGlow(size: 560, color: Color(0x4d9a88e7)),
       ),
       Positioned(
-        top: 120,
-        right: -230,
-        child: _AmbientGlow(size: 500, color: Color(0x263b8ca2)),
+        top: 260,
+        right: -280,
+        child: _AmbientGlow(size: 580, color: Color(0x3d7bd9e5)),
       ),
       Positioned(
-        bottom: -260,
-        left: -80,
-        child: _AmbientGlow(size: 620, color: Color(0x2870e6bb)),
+        bottom: -300,
+        left: -160,
+        child: _AmbientGlow(size: 700, color: Color(0x318c79d8)),
       ),
       Positioned.fill(
         child: DecoratedBox(
@@ -34,11 +37,7 @@ class LiquidGlassBackdrop extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [
-                Color(0x0870e6bb),
-                Color(0x00000000),
-                Color(0x10000000),
-              ],
+              colors: [Color(0x128d77d8), Color(0x00000000), Color(0x387be0e7)],
               stops: [0, .48, 1],
             ),
           ),
@@ -88,22 +87,22 @@ class LiquidGlass extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final surface = tint ?? scheme.surface;
-    final border = Colors.white.withValues(alpha: .22);
+    final border = _liquidGlassEdge.withValues(alpha: .2);
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: blur + 4, sigmaY: blur + 4),
+        filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
         child: DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
-                Colors.white.withValues(alpha: .15),
-                surface.withValues(alpha: .25),
-                liquidGlassAccent.withValues(alpha: .055),
-                Colors.black.withValues(alpha: .12),
+                Colors.white.withValues(alpha: .34),
+                surface.withValues(alpha: .34),
+                liquidGlassAccent.withValues(alpha: .08),
+                const Color(0xffe8e5f1).withValues(alpha: .2),
               ],
               stops: const [0, .24, .68, 1],
             ),
@@ -111,8 +110,13 @@ class LiquidGlass extends StatelessWidget {
             border: Border.all(color: border),
             boxShadow: [
               BoxShadow(
-                color: liquidGlassAccent.withValues(alpha: .08),
+                color: _liquidGlassInk.withValues(alpha: .085),
                 blurRadius: 28,
+                offset: const Offset(0, 12),
+              ),
+              BoxShadow(
+                color: liquidGlassAccent.withValues(alpha: .1),
+                blurRadius: 34,
                 spreadRadius: -8,
               ),
             ],
@@ -127,10 +131,28 @@ class LiquidGlass extends StatelessWidget {
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          Colors.white.withValues(alpha: .06),
+                          Colors.white.withValues(alpha: .35),
                           Colors.transparent,
                         ],
                       ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 0,
+                left: radius,
+                right: radius,
+                height: 1,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        Colors.white.withValues(alpha: .08),
+                        Colors.white.withValues(alpha: .82),
+                        _iceBlue.withValues(alpha: .54),
+                        Colors.white.withValues(alpha: .08),
+                      ],
                     ),
                   ),
                 ),
@@ -193,31 +215,31 @@ class _LiquidGlassButtonState extends State<LiquidGlassButton> {
             child: ClipRRect(
               borderRadius: radius,
               child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                       colors: [
-                        Colors.white.withValues(alpha: active ? .25 : .14),
-                        scheme.surface.withValues(alpha: active ? .38 : .26),
-                        liquidGlassAccent.withValues(
-                          alpha: active ? .16 : .06,
-                        ),
-                        Colors.black.withValues(alpha: .1),
+                        Colors.white.withValues(alpha: active ? .42 : .22),
+                        scheme.surface.withValues(alpha: active ? .4 : .27),
+                        liquidGlassAccent.withValues(alpha: active ? .2 : .075),
+                        _iceBlue.withValues(alpha: active ? .14 : .08),
                       ],
                     ),
                     borderRadius: radius,
                     border: Border.all(
-                      color: Colors.white.withValues(alpha: active ? .42 : .24),
+                      color: _liquidGlassEdge.withValues(
+                        alpha: active ? .29 : .17,
+                      ),
                     ),
                     boxShadow: [
                       BoxShadow(
                         color: liquidGlassAccent.withValues(
-                          alpha: active ? .24 : .1,
+                          alpha: active ? .14 : .05,
                         ),
-                        blurRadius: active ? 24 : 16,
+                        blurRadius: active ? 20 : 13,
                         spreadRadius: -6,
                       ),
                     ],
@@ -231,14 +253,14 @@ class _LiquidGlassButtonState extends State<LiquidGlassButton> {
                       },
                       borderRadius: radius,
                       splashColor: liquidGlassAccent.withValues(alpha: .2),
-                      highlightColor: Colors.white.withValues(alpha: .06),
+                      highlightColor: _liquidGlassInk.withValues(alpha: .035),
                       child: IconTheme(
                         data: IconThemeData(
                           color: widget.onPressed == null
                               ? scheme.onSurface.withValues(alpha: .38)
                               : active
                               ? liquidGlassAccent
-                              : scheme.onSurface,
+                              : _liquidGlassInk,
                           size: widget.size * (widget.prominent ? .48 : .42),
                         ),
                         child: Center(child: icon),

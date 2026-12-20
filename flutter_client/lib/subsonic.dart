@@ -27,6 +27,9 @@ class Song {
   String get album => text(data, 'album');
   String get cover => text(data, 'coverArt');
   int get seconds => int.tryParse(text(data, 'duration')) ?? 0;
+  bool get isLocal => text(data, 'source') == 'device';
+  String get localUri => text(data, 'localUri');
+  String get localAlbumId => text(data, 'localAlbumId');
 }
 
 class ServerLogin {

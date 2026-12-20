@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
@@ -9,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'hot_downloader.dart';
+import 'local_music.dart';
 import 'lyrics.dart';
 import 'lyric_sources.dart';
 import 'lyrics_view.dart';
@@ -17,10 +20,31 @@ import 'playback.dart';
 import 'subsonic.dart';
 import 'updates.dart';
 
-const mint = Color(0xff70e6bb);
-const background = Color(0xff0c1418);
-const panel = Color(0xff17262b);
+const mint = Color(0xff765fd2);
+const background = Color(0xfff6f4fb);
+const panel = Color(0xffffffff);
 const appName = '墨音';
+const _ice = Color(0xff62c4d5);
+const _ink = Color(0xff2c293c);
+const _mutedInk = Color(0xff777286);
+const _surfaceEdge = Color(0xff87809b);
+
+Future<void> openNotificationSettings(BuildContext context) async {
+  try {
+    await const MethodChannel('moyin/android')
+        .invokeMethod<void>('openNotificationSettings');
+  } on PlatformException {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('无法打开系统通知设置')));
+    }
+  } on MissingPluginException {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('当前平台不支持此设置')));
+    }
+  }
+}
 
 Future<void> main() => launch();
 
@@ -29,6 +53,10 @@ Future<void> launch({String loginKey = 'server_login'}) async {
   await JustAudioBackground.init(
     androidNotificationChannelId: 'cn.yinliu.yinliu_flutter.playback',
     androidNotificationChannelName: '$appName 播放',
+    androidNotificationChannelDescription: '显示正在播放的歌曲和系统播放控制',
+    androidNotificationIcon: 'drawable/ic_notification',
+    notificationColor: mint,
+    androidNotificationOngoing: true,
   );
   await (await AudioSession.instance).configure(
     const AudioSessionConfiguration.music(),
@@ -103,38 +131,64 @@ class _YinliuAppState extends State<YinliuApp> {
   Widget build(BuildContext context) => MaterialApp(
     title: appName,
     debugShowCheckedModeBanner: false,
-    builder: (context, child) => Stack(
-      fit: StackFit.expand,
-      children: [const LiquidGlassBackdrop(), child ?? const SizedBox.shrink()],
+    builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const LiquidGlassBackdrop(),
+          child ?? const SizedBox.shrink(),
+        ],
+      ),
     ),
     theme: ThemeData(
-      brightness: Brightness.dark,
+      brightness: Brightness.light,
       scaffoldBackgroundColor: Colors.transparent,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: mint,
-        brightness: Brightness.dark,
-      ).copyWith(primary: mint, surface: panel),
+      colorScheme:
+          ColorScheme.fromSeed(
+            seedColor: mint,
+            brightness: Brightness.light,
+          ).copyWith(
+            primary: mint,
+            secondary: _ice,
+            surface: panel,
+            onSurface: _ink,
+            outline: _surfaceEdge.withValues(alpha: .25),
+          ),
       appBarTheme: const AppBarTheme(
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         centerTitle: false,
+        systemOverlayStyle: SystemUiOverlayStyle.dark,
+        titleTextStyle: TextStyle(
+          color: _ink,
+          fontSize: 22,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -.45,
+        ),
       ),
-      navigationBarTheme: const NavigationBarThemeData(
-        backgroundColor: Colors.transparent,
-        indicatorColor: Color(0x3870e6bb),
-        elevation: 0,
-        height: 62,
+      dividerColor: _surfaceEdge.withValues(alpha: .14),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          foregroundColor: Colors.white,
+          backgroundColor: mint,
+          textStyle: const TextStyle(fontWeight: FontWeight.w700),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+          minimumSize: const Size(0, 50),
+        ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: panel.withValues(alpha: .52),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: Colors.white.withValues(alpha: .08)),
+          borderSide: BorderSide(color: _surfaceEdge.withValues(alpha: .16)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: Colors.white.withValues(alpha: .08)),
+          borderSide: BorderSide(color: _surfaceEdge.withValues(alpha: .16)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
@@ -300,11 +354,13 @@ class Cover extends StatefulWidget {
     super.key,
     required this.size,
     this.icon = Icons.album_outlined,
+    this.localAlbumId,
   });
   final Subsonic? server;
   final String id;
   final double size;
   final IconData icon;
+  final String? localAlbumId;
 
   @override
   State<Cover> createState() => _CoverState();
@@ -312,6 +368,7 @@ class Cover extends StatefulWidget {
 
 class _CoverState extends State<Cover> {
   Uri? url;
+  Future<Uint8List?>? artwork;
 
   @override
   void initState() {
@@ -324,15 +381,22 @@ class _CoverState extends State<Cover> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.server != widget.server ||
         oldWidget.id != widget.id ||
+        oldWidget.localAlbumId != widget.localAlbumId ||
         oldWidget.size != widget.size) {
       prepare();
     }
   }
 
   void prepare() {
-    url = widget.id.isEmpty
-        ? null
-        : widget.server?.cover(widget.id, (widget.size * 2).round());
+    if (widget.localAlbumId != null) {
+      url = null;
+      artwork = LocalMusic.artwork(widget.localAlbumId!);
+    } else {
+      artwork = null;
+      url = widget.id.isEmpty
+          ? null
+          : widget.server?.cover(widget.id, (widget.size * 2).round());
+    }
   }
 
   @override
@@ -347,7 +411,18 @@ class _CoverState extends State<Cover> {
       dimension: widget.size,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(widget.size > 100 ? 22 : 10),
-        child: url == null
+        child: artwork != null
+            ? FutureBuilder<Uint8List?>(
+                future: artwork,
+                builder: (context, snapshot) => snapshot.data == null
+                    ? placeholder
+                    : Image.memory(
+                        snapshot.data!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => placeholder,
+                      ),
+              )
+            : url == null
             ? placeholder
             : Image.network(
                 url.toString(),
@@ -736,6 +811,184 @@ class _OnlineSearchFallbackState extends State<OnlineSearchFallback> {
   );
 }
 
+class LocalMusicPage extends StatefulWidget {
+  const LocalMusicPage({super.key, required this.play});
+
+  final void Function(List<Song>, int) play;
+
+  @override
+  State<LocalMusicPage> createState() => _LocalMusicPageState();
+}
+
+class _LocalMusicPageState extends State<LocalMusicPage> {
+  List<Song> songs = [];
+  bool loading = true;
+  bool hasPermission = false;
+  String? error;
+  String filter = '';
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(refresh());
+  }
+
+  Future<void> refresh() async {
+    setState(() {
+      loading = true;
+      error = null;
+    });
+    try {
+      hasPermission = await LocalMusic.requestAccess();
+      if (!hasPermission) {
+        songs = [];
+      } else {
+        songs = await LocalMusic.songs();
+      }
+    } on PlatformException {
+      error = '无法读取本机音乐，请检查文件访问权限后重试';
+    } on MissingPluginException {
+      error = '当前平台不支持读取本机音乐';
+    } on Exception {
+      error = '扫描本机音乐失败，请重试';
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final keyword = filter.trim().toLowerCase();
+    final filtered = keyword.isEmpty
+        ? songs
+        : songs
+              .where(
+                (song) =>
+                    song.title.toLowerCase().contains(keyword) ||
+                    song.artist.toLowerCase().contains(keyword) ||
+                    song.album.toLowerCase().contains(keyword),
+              )
+              .toList();
+
+    return Column(
+      children: [
+        if (hasPermission && songs.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: TextField(
+              decoration: const InputDecoration(
+                hintText: '搜索本机歌曲、歌手或专辑',
+                prefixIcon: Icon(Icons.search),
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (value) => setState(() => filter = value),
+            ),
+          ),
+        Expanded(
+          child: loading
+              ? const Center(child: CircularProgressIndicator())
+              : error != null
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(error!, textAlign: TextAlign.center),
+                      const SizedBox(height: 12),
+                      FilledButton(onPressed: refresh, child: const Text('重试')),
+                    ],
+                  ),
+                )
+              : !hasPermission
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.library_music_outlined, size: 56),
+                      const SizedBox(height: 12),
+                      const Text('允许读取本机音频后，可以扫描和播放手机中的歌曲。'),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: refresh,
+                        child: const Text('请求音频权限'),
+                      ),
+                      TextButton(
+                        onPressed: () =>
+                            const MethodChannel('moyin/android')
+                                .invokeMethod<void>('openApplicationSettings'),
+                        child: const Text('打开应用权限设置'),
+                      ),
+                    ],
+                  ),
+                )
+              : filtered.isEmpty
+              ? Center(child: Text(songs.isEmpty ? '没有找到本机音乐' : '没有匹配的歌曲'))
+              : ListView.builder(
+                  itemCount: filtered.length,
+                  itemBuilder: (context, index) {
+                    final song = filtered[index];
+                    final details = [song.artist, song.album]
+                        .where((value) => value.isNotEmpty && value != '未知专辑')
+                        .join(' · ');
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 4,
+                      ),
+                      child: Material(
+                        color: panel.withValues(alpha: .66),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(20),
+                          side: BorderSide(
+                            color: _surfaceEdge.withValues(alpha: .14),
+                          ),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 3,
+                          ),
+                          leading: Cover(
+                            null,
+                            '',
+                            size: 50,
+                            localAlbumId: song.localAlbumId,
+                          ),
+                          title: Text(
+                            song.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            details.isEmpty ? '未知歌手' : details,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              color: mint.withValues(alpha: .13),
+                              borderRadius: BorderRadius.circular(15),
+                              border: Border.all(
+                                color: mint.withValues(alpha: .17),
+                              ),
+                            ),
+                            child: const Icon(Icons.play_arrow_rounded),
+                          ),
+                          onTap: () => widget.play(filtered, index),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+}
+
 class CollectionPage<T> extends StatefulWidget {
   const CollectionPage({
     super.key,
@@ -1043,31 +1296,47 @@ class _LibraryState extends State<Library> {
     }
   }
 
-  Widget collectionTile(Json item, String type) => ListTile(
-    leading: Cover(
-      server,
-      text(item, 'coverArt'),
-      size: 48,
-      icon: switch (type) {
-        'artist' => Icons.person_outline,
-        'playlist' => Icons.queue_music,
-        _ => Icons.album_outlined,
-      },
+  Widget collectionTile(Json item, String type) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+    child: Material(
+      color: panel.withValues(alpha: .64),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: _surfaceEdge.withValues(alpha: .14)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+        leading: Cover(
+          server,
+          text(item, 'coverArt'),
+          size: 50,
+          icon: switch (type) {
+            'artist' => Icons.person_outline,
+            'playlist' => Icons.queue_music,
+            _ => Icons.album_outlined,
+          },
+        ),
+        title: Text(
+          text(item, 'name'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        subtitle: type == 'playlist'
+            ? Text(
+                '${text(item, 'songCount').isEmpty ? '0' : text(item, 'songCount')} 首歌曲',
+              )
+            : text(item, 'artist').isEmpty
+            ? null
+            : Text(text(item, 'artist')),
+        trailing: Icon(
+          Icons.arrow_outward_rounded,
+          color: mint.withValues(alpha: .8),
+        ),
+        onTap: () => openCollection(item, type),
+      ),
     ),
-    title: Text(
-      text(item, 'name'),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    ),
-    subtitle: type == 'playlist'
-        ? Text(
-            '${text(item, 'songCount').isEmpty ? '0' : text(item, 'songCount')} 首歌曲',
-          )
-        : text(item, 'artist').isEmpty
-        ? null
-        : Text(text(item, 'artist')),
-    trailing: const Icon(Icons.chevron_right),
-    onTap: () => openCollection(item, type),
   );
 
   Widget collections(List<Json> items, String type) {
@@ -1104,18 +1373,32 @@ class _LibraryState extends State<Library> {
                 ? (artist.isEmpty ? '未知专辑' : artist)
                 : album;
             return Material(
-              color: panel,
-              borderRadius: BorderRadius.circular(14),
+              color: panel.withValues(alpha: .78),
+              borderRadius: BorderRadius.circular(22),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+                side: BorderSide(color: _surfaceEdge.withValues(alpha: .16)),
+              ),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: () => openCollection(item, type),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Cover(server, text(item, 'coverArt'), size: width),
+                    Padding(
+                      padding: const EdgeInsets.all(5),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(18),
+                        child: Cover(
+                          server,
+                          text(item, 'coverArt'),
+                          size: width - 10,
+                        ),
+                      ),
+                    ),
                     Expanded(
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 9),
+                        padding: const EdgeInsets.fromLTRB(13, 4, 13, 9),
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1152,25 +1435,55 @@ class _LibraryState extends State<Library> {
     final subtitle = [song.artist, song.album]
         .where((value) => value.trim().isNotEmpty && value != '[Unknown Album]')
         .join(' · ');
-    return ListTile(
-      leading: Cover(server, song.cover, size: 48),
-      title: Text(song.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis),
-      trailing: PopupMenuButton<String>(
-        tooltip: '歌曲操作',
-        onSelected: (action) {
-          if (action == 'playlist') {
-            unawaited(editPlaylist(song: song));
-          } else {
-            unawaited(toggleFavorite(song));
-          }
-        },
-        itemBuilder: (_) => const [
-          PopupMenuItem(value: 'playlist', child: Text('添加到歌单')),
-          PopupMenuItem(value: 'favorite', child: Text('切换收藏')),
-        ],
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      child: Material(
+        color: panel.withValues(alpha: .66),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: _surfaceEdge.withValues(alpha: .14)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 3,
+          ),
+          leading: Cover(
+            server,
+            song.cover,
+            size: 50,
+            localAlbumId: song.isLocal ? song.localAlbumId : null,
+          ),
+          title: Text(
+            song.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          subtitle: Text(
+            subtitle,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: PopupMenuButton<String>(
+            tooltip: '歌曲操作',
+            icon: const Icon(Icons.more_horiz_rounded),
+            onSelected: (action) {
+              if (action == 'playlist') {
+                unawaited(editPlaylist(song: song));
+              } else {
+                unawaited(toggleFavorite(song));
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'playlist', child: Text('添加到歌单')),
+              PopupMenuItem(value: 'favorite', child: Text('切换收藏')),
+            ],
+          ),
+          onTap: () => play(songs, index),
+        ),
       ),
-      onTap: () => play(songs, index),
     );
   }
 
@@ -1181,6 +1494,76 @@ class _LibraryState extends State<Library> {
           itemBuilder: (_, index) => songTile(songs, index),
         );
 
+  Widget categoryTab(int value, String label) {
+    final selected = category == value;
+    final radius = BorderRadius.circular(17);
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: Semantics(
+          button: true,
+          selected: selected,
+          label: label,
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: radius,
+            child: InkWell(
+              borderRadius: radius,
+              onTap: () {
+                if (selected) return;
+                setState(() {
+                  category = value;
+                  loadCollection();
+                });
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                decoration: BoxDecoration(
+                  gradient: selected
+                      ? LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            mint.withValues(alpha: .31),
+                            _ice.withValues(alpha: .12),
+                          ],
+                        )
+                      : null,
+                  borderRadius: radius,
+                  border: Border.all(
+                    color: selected
+                        ? _surfaceEdge.withValues(alpha: .24)
+                        : Colors.transparent,
+                  ),
+                  boxShadow: selected
+                      ? [
+                          BoxShadow(
+                            color: mint.withValues(alpha: .13),
+                            blurRadius: 14,
+                            spreadRadius: -6,
+                          ),
+                        ]
+                      : const [],
+                ),
+                child: Center(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      color: selected ? _ink : _mutedInk,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget libraryBody() => Column(
     children: [
       Padding(
@@ -1188,20 +1571,12 @@ class _LibraryState extends State<Library> {
         child: LiquidGlass(
           radius: 20,
           padding: const EdgeInsets.all(4),
-          child: SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<int>(
-              segments: const [
-                ButtonSegment(value: 0, label: Text('专辑')),
-                ButtonSegment(value: 1, label: Text('歌手')),
-                ButtonSegment(value: 2, label: Text('歌单')),
-              ],
-              selected: {category},
-              onSelectionChanged: (selection) => setState(() {
-                category = selection.first;
-                loadCollection();
-              }),
-            ),
+          child: Row(
+            children: [
+              categoryTab(0, '专辑'),
+              categoryTab(1, '歌手'),
+              categoryTab(2, '歌单'),
+            ],
           ),
         ),
       ),
@@ -1303,8 +1678,21 @@ class _LibraryState extends State<Library> {
               ('artist', '歌手'),
             ])
               ChoiceChip(
+                showCheckmark: false,
                 label: Text(label),
                 selected: searchType == type,
+                selectedColor: mint.withValues(alpha: .22),
+                side: BorderSide(
+                  color: searchType == type
+                      ? mint.withValues(alpha: .54)
+                      : _surfaceEdge.withValues(alpha: .19),
+                ),
+                labelStyle: TextStyle(
+                  color: searchType == type ? _ink : _mutedInk,
+                  fontWeight: searchType == type
+                      ? FontWeight.w600
+                      : FontWeight.w400,
+                ),
                 onSelected: (_) => setState(() => searchType = type),
               ),
           ],
@@ -1439,15 +1827,22 @@ class _LibraryState extends State<Library> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: Text(
-        [appName, '搜索', '收藏'][page],
+        page == 3 ? '本机音乐' : [appName, '搜索', '收藏'][page],
         style: const TextStyle(fontWeight: FontWeight.w700),
       ),
       actions: [
-        LiquidGlassButton(
-          tooltip: '播放音质',
-          icon: const Icon(Icons.tune),
-          onPressed: chooseStreamingQuality,
-        ),
+        if (Platform.isAndroid)
+          LiquidGlassButton(
+            tooltip: '通知栏与锁屏设置',
+            icon: const Icon(Icons.notifications_active_outlined),
+            onPressed: () => openNotificationSettings(context),
+          ),
+        if (page != 3)
+          LiquidGlassButton(
+            tooltip: '播放音质',
+            icon: const Icon(Icons.tune),
+            onPressed: chooseStreamingQuality,
+          ),
         const UpdateButton(),
         LiquidGlassButton(
           tooltip: '退出服务器',
@@ -1465,6 +1860,7 @@ class _LibraryState extends State<Library> {
           render: songList,
           retry: refreshFavorites,
         ),
+        3 => LocalMusicPage(play: play),
         _ => libraryBody(),
       },
     ),
@@ -1481,7 +1877,12 @@ class _LibraryState extends State<Library> {
                 final song = playback.current;
                 if (song == null) return const SizedBox.shrink();
                 return ListTile(
-                  leading: Cover(server, song.cover, size: 42),
+                  leading: Cover(
+                    server,
+                    song.cover,
+                    size: 42,
+                    localAlbumId: song.isLocal ? song.localAlbumId : null,
+                  ),
                   title: Text(
                     song.title,
                     maxLines: 1,
@@ -1497,30 +1898,127 @@ class _LibraryState extends State<Library> {
                 );
               },
             ),
-            NavigationBar(
+            _GlassNavigationBar(
               selectedIndex: page,
               onDestinationSelected: (target) => setState(() {
                 page = target;
                 if (target == 0 && category == 2) loadCollection();
                 if (target == 2) favorites = loadFavorites();
               }),
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.library_music_outlined),
-                  label: '曲库',
-                ),
-                NavigationDestination(icon: Icon(Icons.search), label: '搜索'),
-                NavigationDestination(
-                  icon: Icon(Icons.favorite_border),
-                  label: '收藏',
-                ),
-              ],
             ),
           ],
         ),
       ),
     ),
   );
+}
+
+class _GlassNavigationBar extends StatelessWidget {
+  const _GlassNavigationBar({
+    required this.selectedIndex,
+    required this.onDestinationSelected,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onDestinationSelected;
+
+  static const destinations = [
+    (Icons.library_music_outlined, '曲库'),
+    (Icons.search_rounded, '搜索'),
+    (Icons.favorite_border_rounded, '收藏'),
+    (Icons.phone_android_outlined, '本机'),
+  ];
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 76,
+    child: Row(
+      children: [
+        for (var index = 0; index < destinations.length; index++)
+          Expanded(
+            child: _item(index, destinations[index].$1, destinations[index].$2),
+          ),
+      ],
+    ),
+  );
+
+  Widget _item(int index, IconData icon, String label) {
+    final selected = selectedIndex == index;
+    final radius = BorderRadius.circular(20);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: Tooltip(
+        message: label,
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: radius,
+          child: InkWell(
+            borderRadius: radius,
+            onTap: () => onDestinationSelected(index),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 250),
+                    curve: Curves.easeOutCubic,
+                    width: selected ? 58 : 44,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      gradient: selected
+                          ? LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                mint.withValues(alpha: .31),
+                                _ice.withValues(alpha: .13),
+                              ],
+                            )
+                          : null,
+                      borderRadius: BorderRadius.circular(17),
+                      border: Border.all(
+                        color: selected
+                            ? _surfaceEdge.withValues(alpha: .24)
+                            : Colors.transparent,
+                      ),
+                      boxShadow: selected
+                          ? [
+                              BoxShadow(
+                                color: mint.withValues(alpha: .12),
+                                blurRadius: 15,
+                                spreadRadius: -7,
+                              ),
+                            ]
+                          : const [],
+                    ),
+                    child: Icon(
+                      icon,
+                      size: 22,
+                      color: selected ? _ink : _mutedInk,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  AnimatedDefaultTextStyle(
+                    duration: const Duration(milliseconds: 180),
+                    style: TextStyle(
+                      color: selected ? _ink : _mutedInk,
+                      fontSize: 11,
+                      height: 1.1,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                    child: Text(label),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class PlayButton extends StatelessWidget {
@@ -1577,7 +2075,8 @@ class PlayerScreen extends StatefulWidget {
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
-class _PlayerScreenState extends State<PlayerScreen> {
+class _PlayerScreenState extends State<PlayerScreen>
+    with SingleTickerProviderStateMixin {
   static const autoLyricsKey = 'lyrics.autoOnline';
   double? seekValue;
   bool showLyrics = false;
@@ -1585,6 +2084,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final lyricPreferences = SharedPreferencesAsync();
   bool choosingLyrics = false;
   Playback get playback => widget.playback;
+  late final AnimationController disc;
+  late final StreamSubscription<PlayerState> discSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    disc = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 12),
+    );
+    discSubscription = playback.player.playerStateStream.listen((state) {
+      if (state.playing) {
+        if (!disc.isAnimating) disc.repeat();
+      } else {
+        disc.stop();
+      }
+    });
+  }
 
   String lyricKey(Song song) =>
       'lyrics.${jsonEncode([widget.server.login.base.toString(), widget.server.login.username, song.id])}';
@@ -1593,7 +2110,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final key = lyricKey(song);
     final saved = Lyrics.fromText(await lyricPreferences.getString(key) ?? '');
     if (saved.lines.isNotEmpty) return saved;
-    final embedded = await widget.server.lyrics(song);
+    final embedded = song.isLocal
+        ? const Lyrics([])
+        : await widget.server.lyrics(song);
     if (embedded.synced ||
         !mounted ||
         await lyricPreferences.getBool(autoLyricsKey) != true) {
@@ -1720,6 +2239,53 @@ class _PlayerScreenState extends State<PlayerScreen> {
     ],
   );
 
+  Widget discPlayer(Song song, double size) => RotationTransition(
+    turns: disc,
+    child: Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: const RadialGradient(
+          colors: [Color(0xff43365f), panel, background],
+          stops: [0.2, 0.68, 1],
+        ),
+        boxShadow: [
+          BoxShadow(color: mint.withValues(alpha: 0.16), blurRadius: 36),
+        ],
+      ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          ClipOval(
+            child: Cover(
+              widget.server,
+              song.cover,
+              size: size * 0.74,
+              localAlbumId: song.isLocal ? song.localAlbumId : null,
+            ),
+          ),
+          Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: background,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white24, width: 2),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  @override
+  void dispose() {
+    unawaited(discSubscription.cancel());
+    disc.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -1729,10 +2295,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
           listenable: playback,
           builder: (context, _) {
             final song = playback.current;
+            if (song == null || song.isLocal) return const SizedBox.shrink();
             return LiquidGlassButton(
               tooltip: '添加到歌单',
               icon: const Icon(Icons.playlist_add),
-              onPressed: song == null ? null : () => widget.addToPlaylist(song),
+              onPressed: () => widget.addToPlaylist(song),
             );
           },
         ),
@@ -1766,13 +2333,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           builder: (context, constraints) {
                             final width = constraints.biggest.shortestSide
                                 .clamp(0.0, 380.0);
-                            return Center(
-                              child: Cover(
-                                widget.server,
-                                song.cover,
-                                size: width,
-                              ),
-                            );
+                            return Center(child: discPlayer(song, width));
                           },
                         ),
                 ),

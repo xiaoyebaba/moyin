@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -150,7 +152,9 @@ class Playback extends ChangeNotifier {
           [
             for (final song in queue)
               AudioSource.uri(
-                server.stream(song, saveData: lowBitrate),
+                song.isLocal
+                    ? Uri.parse(song.localUri)
+                    : server.stream(song, saveData: lowBitrate),
                 tag: MediaItem(
                   id: song.id,
                   title: song.title,
@@ -190,9 +194,24 @@ class Playback extends ChangeNotifier {
     } finally {
       loading = false;
       if (!_closing) {
-        if (_loaded) _start();
+        if (_loaded) {
+          unawaited(_requestNotificationPermission());
+          _start();
+        }
         notifyListeners();
       }
+    }
+  }
+
+  Future<void> _requestNotificationPermission() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await const MethodChannel('moyin/android')
+          .invokeMethod<bool>('requestNotificationPermission');
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
     }
   }
 
